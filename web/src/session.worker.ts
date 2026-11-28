@@ -66,7 +66,7 @@ function handle(request: Request): Results[Kind] {
       ) as SearchResults;
     case "item":
       return JSON.parse(
-        current().item_json(request.id, request.limit),
+        current().item_json(request.registry, request.id, request.limit),
       ) as ItemDetail;
     case "recipe":
       return JSON.parse(

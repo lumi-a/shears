@@ -20,6 +20,7 @@ export type {
   AnalysisDiff,
   Diagnostic,
   ItemDetail,
+  ItemRef,
   Link,
   LinkKind,
   Links,
@@ -97,9 +98,10 @@ export class SessionClient {
     return this.#send({ kind: "search", query, items, recipes, limit });
   }
 
-  // Everything about one item. Each list cuts off after `limit`.
-  item(id: string, limit: number): Promise<ItemDetail> {
-    return this.#send({ kind: "item", id, limit });
+  // Everything about the item `id` in `registry` (its full name, e.g.
+  // minecraft:fluid). Each list cuts off after `limit`.
+  item(registry: string, id: string, limit: number): Promise<ItemDetail> {
+    return this.#send({ kind: "item", registry, id, limit });
   }
 
   // Everything about one recipe, each slot's members cut off after `limit`.

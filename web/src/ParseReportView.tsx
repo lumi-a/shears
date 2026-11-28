@@ -86,7 +86,11 @@ function AboutLink(props: {
             type="button"
             class="link"
             title="Search for items with this tag"
-            onClick={() => props.search(`{ tag = "${tag().id}" }`)}
+            onClick={() =>
+              props.search(
+                `{ registry = "${tag().registry}", tag = "${tag().id}" }`,
+              )
+            }
           >
             <TagText id={tag().id} />
           </button>

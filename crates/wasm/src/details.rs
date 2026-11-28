@@ -36,8 +36,8 @@ enum WhyStep {
 struct ItemDetail {
     /// Its id.
     id: String,
-    /// Whether it's an item or a fluid.
-    fluid: bool,
+    /// The full name of its registry, e.g. `minecraft:fluid`.
+    registry: String,
     /// Every tag it has, sorted.
     tags: Vec<String>,
     /// Why it's required directly, if a rule requires it.
@@ -207,23 +207,29 @@ impl Session {
         }
     }
 
-    /// Everything about the item `id` as JSON (mirrored by `ItemDetail` in
-    /// `web/src/session-protocol.ts`), with each list cut off after `limit`.
+    /// Everything about the item `id` in the registry with the full name `registry` as JSON
+    /// (mirrored by `ItemDetail` in `web/src/session-protocol.ts`), with each list cut off
+    /// after `limit`.
     ///
     /// # Errors
     ///
-    /// If there's no item `id`.
-    pub fn item_json(&self, id: &str, limit: usize) -> Result<String, JsValue> {
+    /// If there's no such item.
+    pub fn item_json(
+        &self,
+        registry: &str,
+        id: &str,
+        limit: usize,
+    ) -> Result<String, JsValue> {
         let item = self
             .lookups
             .items()
-            .index_of(id)
-            .ok_or_else(|| js_error(&format!("no item {id:?}")))?;
+            .index_of(registry, id)
+            .ok_or_else(|| js_error(&format!("no {registry} entry {id:?}")))?;
         let linker = self.linker(limit);
         let data = self.graph.item(item);
         let detail = ItemDetail {
             id: data.id().to_owned(),
-            fluid: self.graph.registry(data.registry()) == "minecraft:fluid",
+            registry: self.graph.registry(data.registry()).to_owned(),
             tags: data
                 .tags()
                 .iter()

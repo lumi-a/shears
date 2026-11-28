@@ -119,12 +119,12 @@ impl Consumers {
 /// either), this is split into two types (see [`RecipesByKey`]).
 #[derive(Debug)]
 pub struct ItemsByKey {
-    /// Every item's id mapped to its index.
-    by_id: BTreeMap<String, ItemIndex>,
+    /// Every registry's full name, to each of its items' ids mapped to its index.
+    by_id: BTreeMap<String, BTreeMap<String, ItemIndex>>,
 }
 
 impl ItemsByKey {
-    /// Builds the reverse lookup from every item's id.
+    /// Builds the reverse lookup from every item's registry and id.
     ///
     /// # Panics
     ///
@@ -132,25 +132,23 @@ impl ItemsByKey {
     #[inline]
     #[must_use]
     pub fn build(graph: &Graph) -> Self {
-        let by_id = graph
-            .items()
-            .iter()
-            .enumerate()
-            .map(|(position, item)| {
-                let index = ItemIndex::new(
-                    u32::try_from(position).expect("fewer than u32::MAX items"),
-                );
-                (item.id().to_owned(), index)
-            })
-            .collect();
+        let mut by_id: BTreeMap<String, BTreeMap<String, ItemIndex>> = BTreeMap::new();
+        for (position, item) in graph.items().iter().enumerate() {
+            let index =
+                ItemIndex::new(u32::try_from(position).expect("fewer than u32::MAX items"));
+            let _: Option<ItemIndex> = by_id
+                .entry(graph.registry(item.registry()).to_owned())
+                .or_default()
+                .insert(item.id().to_owned(), index);
+        }
         Self { by_id }
     }
 
-    /// The index of the item with this id, if any.
+    /// The index of the item with this id in the registry with this full name, if any.
     #[inline]
     #[must_use]
-    pub fn index_of(&self, id: &str) -> Option<ItemIndex> {
-        self.by_id.get(id).copied()
+    pub fn index_of(&self, registry: &str, id: &str) -> Option<ItemIndex> {
+        self.by_id.get(registry)?.get(id).copied()
     }
 }
 
@@ -351,7 +349,11 @@ mod tests {
         let by_key = ItemsByKey::build(&graph);
 
         for id in ["iron_pickaxe", "iron_ingot", "stick"] {
-            assert_eq!(by_key.index_of(id), Some(item(&graph, id)), "{id}");
+            assert_eq!(
+                by_key.index_of("minecraft:item", id),
+                Some(item(&graph, id)),
+                "{id}"
+            );
         }
     }
 
@@ -365,7 +367,12 @@ mod tests {
         );
         let by_key = ItemsByKey::build(&graph);
 
-        assert_eq!(by_key.index_of("dirt"), None);
+        assert_eq!(by_key.index_of("minecraft:item", "dirt"), None);
+        assert_eq!(
+            by_key.index_of("minecraft:fluid", "stick"),
+            None,
+            "stick is only an item"
+        );
     }
 
     #[test]

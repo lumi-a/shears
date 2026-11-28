@@ -146,7 +146,9 @@ export function Explorer(props: {
       const shown = target();
       if (shown === undefined) return undefined;
       return shown.kind === "item"
-        ? props.session.item(shown.id, detailLimit()).then((item) => ({ item }))
+        ? props.session
+            .item(shown.registry ?? "", shown.id, detailLimit())
+            .then((item) => ({ item }))
         : props.session
             .recipe(shown.id, detailLimit())
             .then((recipe) => ({ recipe }));
@@ -180,12 +182,18 @@ export function Explorer(props: {
                       type="button"
                       class="link"
                       aria-current={
-                        target()?.kind === link.kind && target()?.id === link.id
+                        target()?.kind === link.kind &&
+                        target()?.registry === link.registry &&
+                        target()?.id === link.id
                           ? "true"
                           : undefined
                       }
                       onClick={() =>
-                        navigation.open({ kind: link.kind, id: link.id })
+                        navigation.open({
+                          kind: link.kind,
+                          registry: link.registry,
+                          id: link.id,
+                        })
                       }
                     >
                       <LinkText link={link} />

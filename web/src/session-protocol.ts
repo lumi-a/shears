@@ -7,6 +7,7 @@ import type { Analysis } from "./generated/Analysis";
 import type { AnalysisDiff } from "./generated/AnalysisDiff";
 import type { Diagnostic } from "./generated/Diagnostic";
 import type { ItemDetail } from "./generated/ItemDetail";
+import type { ItemRef } from "./generated/ItemRef";
 import type { Link } from "./generated/Link";
 import type { LinkKind } from "./generated/LinkKind";
 import type { Links } from "./generated/Links";
@@ -21,6 +22,7 @@ export type {
   AnalysisDiff,
   Diagnostic,
   ItemDetail,
+  ItemRef,
   Link,
   LinkKind,
   Links,
@@ -50,7 +52,7 @@ export type RequestBody =
       recipes: boolean;
       limit: number;
     }
-  | { kind: "item"; id: string; limit: number }
+  | { kind: "item"; registry: string; id: string; limit: number }
   | { kind: "recipe"; id: string; limit: number }
   | { kind: "file"; path: string };
 

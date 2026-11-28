@@ -12,6 +12,10 @@ export type Link = {
  */
 kind: LinkKind, 
 /**
+ * The full name of an item's registry, e.g. `minecraft:fluid`. `None` for a recipe.
+ */
+registry: string | null, 
+/**
  * The item's or recipe's id.
  */
 id: string, 

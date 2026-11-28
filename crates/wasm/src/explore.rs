@@ -246,6 +246,8 @@ struct Hit<'graph> {
     score: u16,
     /// The matched id.
     id: &'graph str,
+    /// See [`Link::registry`].
+    registry: Option<&'graph str>,
     /// Whether it's an item or a recipe.
     kind: Kind,
     /// See [`Link::live`].
@@ -368,6 +370,7 @@ fn text_hits<'graph, N: Node>(
             Some(Hit {
                 score,
                 id: ids.get(position)?,
+                registry: node.registry(graph),
                 kind: N::KIND,
                 live: liveness.map(|live| node.is_live(live)),
             })
@@ -413,6 +416,7 @@ fn ranked(
                 .take(limit)
                 .map(|hit| Link {
                     kind: hit.kind,
+                    registry: hit.registry.map(str::to_owned),
                     id: hit.id.to_owned(),
                     live: hit.live,
                 })

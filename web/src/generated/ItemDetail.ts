@@ -11,9 +11,9 @@ export type ItemDetail = {
  */
 id: string, 
 /**
- * Whether it's an item or a fluid.
+ * The full name of its registry, e.g. `minecraft:fluid`.
  */
-fluid: boolean, 
+registry: string, 
 /**
  * Every tag it has, sorted.
  */

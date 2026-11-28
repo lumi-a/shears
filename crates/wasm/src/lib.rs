@@ -60,8 +60,8 @@ struct Analysis {
 /// kept [`Analyzed`] directly.
 #[derive(Debug)]
 struct Snapshot {
-    /// Ids of the transitively required items.
-    items: BTreeSet<String>,
+    /// The transitively required items.
+    items: BTreeSet<ItemRef>,
     /// Ids of the recipes that propagate.
     recipes: BTreeSet<String>,
 }
@@ -72,7 +72,7 @@ impl Snapshot {
         Self {
             items: live
                 .transitively_required_items()
-                .map(|item| graph.item(item).id().to_owned())
+                .map(|item| entry(graph, item))
                 .collect(),
             recipes: live
                 .transitively_required_recipes()
@@ -82,17 +82,38 @@ impl Snapshot {
     }
 }
 
+/// An item, by its id and its registry's full name, which stay the same across a re-ingest.
+///
+/// Ordered by id, then registry, like the graph's items.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+struct ItemRef {
+    /// Its id.
+    id: String,
+    /// The full name of its registry, e.g. `minecraft:fluid`.
+    registry: String,
+}
+
+/// `item` of `graph` as an [`ItemRef`].
+fn entry(graph: &Graph, item: ItemIndex) -> ItemRef {
+    let data = graph.item(item);
+    ItemRef {
+        id: data.id().to_owned(),
+        registry: graph.registry(data.registry()).to_owned(),
+    }
+}
+
 /// The difference between two analyses.
 ///
-/// Every list is sorted by id, the way strings are totally ordered in Rust. That's also the
-/// graph's index order.
+/// Every list is sorted by id, the way strings are totally ordered in Rust, and items then by
+/// registry. That's also the graph's index order.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "AnalysisDiff"))]
 struct Diff {
     /// Items that are transitively required now, but weren't before.
-    items_added: Vec<String>,
+    items_added: Vec<ItemRef>,
     /// Items that were transitively required before, but aren't now.
-    items_removed: Vec<String>,
+    items_removed: Vec<ItemRef>,
     /// Recipes that propagate now, but didn't before.
     recipes_added: Vec<String>,
     /// Recipes that propagated before, but don't now.
@@ -106,14 +127,14 @@ impl Diff {
         before: &TransitivelyRequired,
         now: &TransitivelyRequired,
     ) -> Self {
-        let items = |was: bool, is: bool| -> Vec<String> {
+        let items = |was: bool, is: bool| -> Vec<ItemRef> {
             graph
                 .item_indices()
                 .filter(|&item| {
                     before.is_transitively_required(item) == was
                         && now.is_transitively_required(item) == is
                 })
-                .map(|item| graph.item(item).id().to_owned())
+                .map(|item| entry(graph, item))
                 .collect()
         };
         let recipes = |was: bool, is: bool| -> Vec<String> {
@@ -136,8 +157,8 @@ impl Diff {
 
     /// What changed from `before`, an analysis of an earlier graph, to `now`.
     fn across_graphs(before: &Snapshot, now: &Snapshot) -> Self {
-        /// The ids in `now` but not in `before`. Maintains the order.
-        fn added(before: &BTreeSet<String>, now: &BTreeSet<String>) -> Vec<String> {
+        /// What's in `now` but not in `before`. Maintains the order.
+        fn added<T: Ord + Clone>(before: &BTreeSet<T>, now: &BTreeSet<T>) -> Vec<T> {
             now.difference(before).cloned().collect()
         }
         Self {
@@ -168,6 +189,8 @@ enum Kind {
 struct Link {
     /// Whether this is an item or a recipe.
     kind: Kind,
+    /// The full name of an item's registry, e.g. `minecraft:fluid`. `None` for a recipe.
+    registry: Option<String>,
     /// The item's or recipe's id.
     id: String,
     /// Whether it's transitively required (in case of an item) or propagates (in case of a
@@ -181,6 +204,7 @@ impl Link {
     fn to<N: Node>(node: N, graph: &Graph, liveness: Option<&TransitivelyRequired>) -> Self {
         Self {
             kind: N::KIND,
+            registry: node.registry(graph).map(str::to_owned),
             id: node.id(graph).to_owned(),
             live: liveness.map(|live| node.is_live(live)),
         }
@@ -199,6 +223,9 @@ trait Node: Copy {
 
     /// Its id.
     fn id(self, graph: &Graph) -> &str;
+
+    /// The full name of its registry, for an item. `None` for a recipe.
+    fn registry(self, graph: &Graph) -> Option<&str>;
 
     /// Whether `live` found it transitively required, for an item, or propagating, for a
     /// recipe.
@@ -220,6 +247,10 @@ impl Node for ItemIndex {
         graph.item(self).id()
     }
 
+    fn registry(self, graph: &Graph) -> Option<&str> {
+        Some(graph.registry(graph.item(self).registry()))
+    }
+
     fn is_live(self, live: &TransitivelyRequired) -> bool {
         live.is_transitively_required(self)
     }
@@ -239,6 +270,10 @@ impl Node for RecipeIndex {
 
     fn id(self, graph: &Graph) -> &str {
         graph.recipe(self).id()
+    }
+
+    fn registry(self, _graph: &Graph) -> Option<&str> {
+        None
     }
 
     fn is_live(self, live: &TransitivelyRequired) -> bool {

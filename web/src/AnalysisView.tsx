@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import { CappedList, LazyDetails, OpenButton } from "./ParseReportView";
 import type { Target } from "./Details";
-import type { Analysis, AnalysisDiff } from "./session";
+import type { Analysis, AnalysisDiff, ItemRef } from "./session";
 
 // What Analysis found or why rules.toml didn't parse.
 export interface AnalysisResult {
@@ -17,6 +17,13 @@ const count = (value: number) => value.toLocaleString();
 const percent = (part: number, whole: number) =>
   whole === 0 ? "" : ` (${((100 * part) / whole).toFixed(1)}%)`;
 
+const itemTarget = (item: ItemRef): Target => ({ kind: "item", ...item });
+const recipeTarget = (id: string): Target => ({
+  kind: "recipe",
+  registry: null,
+  id,
+});
+
 // What changed since the previous analysis, one expandable list per kind of change.
 // Kinds that didn't change are left out.
 function DiffView(props: {
@@ -28,28 +35,24 @@ function DiffView(props: {
       {
         sign: "+",
         label: "items newly required",
-        kind: "item" as const,
-        ids: props.diff.items_added,
+        targets: props.diff.items_added.map(itemTarget),
       },
       {
         sign: "−",
         label: "items no longer required",
-        kind: "item" as const,
-        ids: props.diff.items_removed,
+        targets: props.diff.items_removed.map(itemTarget),
       },
       {
         sign: "+",
         label: "recipes newly useful",
-        kind: "recipe" as const,
-        ids: props.diff.recipes_added,
+        targets: props.diff.recipes_added.map(recipeTarget),
       },
       {
         sign: "−",
         label: "recipes no longer useful",
-        kind: "recipe" as const,
-        ids: props.diff.recipes_removed,
+        targets: props.diff.recipes_removed.map(recipeTarget),
       },
-    ].filter((change) => change.ids.length > 0);
+    ].filter((change) => change.targets.length > 0);
 
   return (
     <>
@@ -65,19 +68,14 @@ function DiffView(props: {
                 <>
                   <span class="count">
                     {change.sign}
-                    {count(change.ids.length)}
+                    {count(change.targets.length)}
                   </span>
                   <span class="label">{change.label}</span>
                 </>
               }
             >
-              <CappedList items={change.ids}>
-                {(id) => (
-                  <OpenButton
-                    target={{ kind: change.kind, id }}
-                    open={props.open}
-                  />
-                )}
+              <CappedList items={change.targets}>
+                {(target) => <OpenButton target={target} open={props.open} />}
               </CappedList>
             </LazyDetails>
           )}

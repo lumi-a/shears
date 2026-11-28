@@ -1,8 +1,8 @@
 import { For, Show, type ParentProps } from "solid-js";
 import type { ItemDetail, Link, Links, RecipeDetail, WhyStep } from "./session";
 
-// What the Explorer shows details of.
-export type Target = Pick<Link, "kind" | "id">;
+// What the Explorer shows details of. An item is its registry and its id.
+export type Target = Pick<Link, "kind" | "registry" | "id">;
 
 // How the details reach back into the Explorer.
 export interface Navigation {
@@ -32,19 +32,13 @@ export function ShowAll(props: { hidden: number; onClick: () => void }) {
 }
 
 // An item or recipe id, coloured and underlined by which of the two it is.
-// This is struck through if the latest analysis found it not needed.
+// This is struck through if the latest analysis found it not needed. Hovering
+// shows its registry (or that it's a recipe) and its id.
 export function LinkText(props: { link: Link }) {
   return (
     <span
       classList={{ dead: props.link.live === false }}
-      title={
-        props.link.kind +
-        (props.link.live === null
-          ? ""
-          : props.link.live
-            ? ", needed"
-            : ", not needed")
-      }
+      title={`${props.link.registry ?? "recipe"} ${props.link.id}`}
     >
       <span class={`link-text ${props.link.kind}`}>{props.link.id}</span>
     </span>
@@ -79,7 +73,11 @@ function LinkButton(props: { link: Link; navigation: Navigation }) {
       type="button"
       class="link"
       onClick={() =>
-        props.navigation.open({ kind: props.link.kind, id: props.link.id })
+        props.navigation.open({
+          kind: props.link.kind,
+          registry: props.link.registry,
+          id: props.link.id,
+        })
       }
     >
       <LinkText link={props.link} />
@@ -145,7 +143,10 @@ export function ItemDetailView(props: {
   const why = () => props.detail.why.flatMap(entriesOf);
   return (
     <>
-      <h3 class="detail-title item">{props.detail.id}</h3>
+      <h3 class="detail-title item">
+        {props.detail.id}{" "}
+        <span class="detail-kind">{props.detail.registry}</span>
+      </h3>
       <Show when={props.detail.live !== null}>
         <p>
           <Liveness live={props.detail.live === true} needed="Needed" />
@@ -190,7 +191,9 @@ export function ItemDetailView(props: {
                     class="link"
                     title="Search for items with this tag"
                     onClick={() =>
-                      props.navigation.search(`{ tag = "${tag}" }`)
+                      props.navigation.search(
+                        `{ registry = "${props.detail.registry}", tag = "${tag}" }`,
+                      )
                     }
                   >
                     <TagText id={tag} />
@@ -223,7 +226,9 @@ export function RecipeDetailView(props: {
   const recipeType = () => props.detail.recipe_type;
   return (
     <>
-      <h3 class="detail-title recipe">{props.detail.id}</h3>
+      <h3 class="detail-title recipe">
+        {props.detail.id} <span class="detail-kind">recipe</span>
+      </h3>
       <Show when={props.detail.live !== null}>
         <p>
           <Liveness live={props.detail.live === true} needed="Useful" />

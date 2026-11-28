@@ -650,6 +650,14 @@ h3 {
   color: var(--recipe);
 }
 
+.detail-kind {
+  margin-left: var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-small);
+  font-weight: normal;
+  color: var(--fg-muted);
+}
+
 .detail-section > summary {
   margin-top: var(--space-3);
   font-weight: 600;
