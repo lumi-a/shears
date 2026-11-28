@@ -107,22 +107,23 @@ function LinkItems(props: { links: Links; navigation: Navigation }) {
 }
 
 // A part of the details that can be collapsed, open to begin with. `count` is
-// how many entries it has, if that's worth showing.
+// how many entries it has, if that's worth showing. It goes first, like the
+// report's.
 function Section(props: ParentProps<{ title: string; count?: number }>) {
   return (
     <details class="detail-section" open>
       <summary>
-        <span class="label">{props.title}</span>
         <Show when={props.count !== undefined}>
           <span class="count">{props.count?.toLocaleString()}</span>
         </Show>
+        <span class="label">{props.title}</span>
       </summary>
       {props.children}
     </details>
   );
 }
 
-// A capped list of links, with how many there are in its heading.
+// A capped list of links, with how many there are in its summary.
 function LinkList(props: {
   title: string;
   links: Links;
@@ -202,12 +203,12 @@ export function ItemDetailView(props: {
       </Show>
 
       <LinkList
-        title="Made by"
+        title="Producers"
         links={props.detail.produced_by}
         navigation={props.navigation}
       />
       <LinkList
-        title="Used in"
+        title="Consumers"
         links={props.detail.used_in}
         navigation={props.navigation}
       />
