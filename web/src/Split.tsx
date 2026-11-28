@@ -117,7 +117,6 @@ export function Split(props: {
 export function Pane(props: { title: string; children: JSX.Element }) {
   return (
     <section class="pane" aria-label={props.title}>
-      <h2 class="pane-title">{props.title}</h2>
       <div class="pane-body">{props.children}</div>
     </section>
   );
