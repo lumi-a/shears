@@ -2,51 +2,46 @@
 
 use serde_json::Value;
 
-use super::with_namespace;
+use super::{Leaf, LeafKind, with_namespace};
+use crate::model::RegistryIndex;
 
-/// A single concrete alternative in an ingredient's OR-list.
-///
-/// Either singleton, or tag-set.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Leaf {
-    /// A single item or fluid, by id.
-    Item(String),
-    /// A set of items or fluids, represented by a tag id.
-    Tag(String),
-}
-
-/// Parses a single alternative bare item or tag.
+/// Parses a single alternative bare item or tag, of the registry at `registry`.
 ///
 /// Didn't see an array nested inside so far, so for now we treat it as unrecognised instead of
 /// flattening it.
-fn parse_leaf(value: &Value) -> Option<Leaf> {
-    match value {
+fn parse_leaf(value: &Value, registry: RegistryIndex) -> Option<Leaf> {
+    let kind = match value {
         Value::Object(map) => match (map.get("item"), map.get("tag")) {
-            (Some(Value::String(item)), _) => Some(Leaf::Item(item.clone())),
-            (_, Some(Value::String(tag))) => Some(Leaf::Tag(with_namespace(tag).into_owned())),
-            _ => None,
+            (Some(Value::String(item)), _) => LeafKind::Item(item.clone()),
+            (_, Some(Value::String(tag))) => LeafKind::Tag(with_namespace(tag).into_owned()),
+            _ => return None,
         },
         Value::Null
         | Value::Bool(_)
         | Value::Number(_)
         | Value::String(_)
-        | Value::Array(_) => None,
-    }
+        | Value::Array(_) => return None,
+    };
+    Some(Leaf { registry, kind })
 }
 
-/// Parses an ingredient into a list of alternatives (an OR).
+/// Parses an ingredient into a list of alternatives (an OR), all in the registry at
+/// `registry`.
 ///
 /// Bare items or tags become a singleton lists. Arrays become a list.
 ///
 /// Returns `None` for shapes this doesn't recognize.
-pub(super) fn parse_ingredient(value: &Value) -> Option<Vec<Leaf>> {
+pub(super) fn parse_ingredient(value: &Value, registry: RegistryIndex) -> Option<Vec<Leaf>> {
     match value {
-        Value::Array(entries) => entries.iter().map(parse_leaf).collect(),
+        Value::Array(entries) => entries
+            .iter()
+            .map(|entry| parse_leaf(entry, registry))
+            .collect(),
         Value::Null
         | Value::Bool(_)
         | Value::Number(_)
         | Value::String(_)
-        | Value::Object(_) => parse_leaf(value).map(|leaf| vec![leaf]),
+        | Value::Object(_) => parse_leaf(value, registry).map(|leaf| vec![leaf]),
     }
 }
 
@@ -54,21 +49,35 @@ pub(super) fn parse_ingredient(value: &Value) -> Option<Vec<Leaf>> {
 mod tests {
     use serde_json::json;
 
-    use super::{parse_ingredient, Leaf};
+    use super::{Leaf, LeafKind, parse_ingredient};
+    use crate::model::RegistryIndex;
+
+    /// Some registry's index.
+    const REGISTRY: RegistryIndex = RegistryIndex::new(3);
+
+    fn item(id: &str) -> Leaf {
+        Leaf {
+            registry: REGISTRY,
+            kind: LeafKind::Item(id.to_owned()),
+        }
+    }
 
     #[test]
     fn parses_a_bare_item_as_a_singleton() {
         assert_eq!(
-            parse_ingredient(&json!({"item": "minecraft:stick"})),
-            Some(vec![Leaf::Item("minecraft:stick".to_owned())]),
+            parse_ingredient(&json!({"item": "minecraft:stick"}), REGISTRY),
+            Some(vec![item("minecraft:stick")]),
         );
     }
 
     #[test]
     fn parses_a_bare_tag_as_a_singleton() {
         assert_eq!(
-            parse_ingredient(&json!({"tag": "minecraft:planks"})),
-            Some(vec![Leaf::Tag("minecraft:planks".to_owned())]),
+            parse_ingredient(&json!({"tag": "minecraft:planks"}), REGISTRY),
+            Some(vec![Leaf {
+                registry: REGISTRY,
+                kind: LeafKind::Tag("minecraft:planks".to_owned()),
+            }]),
         );
     }
 
@@ -77,14 +86,14 @@ mod tests {
         // The real shape, e.g. dye_blue_bed.json's bed-color ingredient: a flat list
         // of items, one array nesting level, no leaf is itself an array.
         assert_eq!(
-            parse_ingredient(&json!([
-                {"item": "minecraft:red_bed"},
-                {"item": "minecraft:green_bed"},
-            ])),
-            Some(vec![
-                Leaf::Item("minecraft:red_bed".to_owned()),
-                Leaf::Item("minecraft:green_bed".to_owned()),
-            ]),
+            parse_ingredient(
+                &json!([
+                    {"item": "minecraft:red_bed"},
+                    {"item": "minecraft:green_bed"},
+                ]),
+                REGISTRY
+            ),
+            Some(vec![item("minecraft:red_bed"), item("minecraft:green_bed")]),
         );
     }
 
@@ -94,16 +103,22 @@ mod tests {
         // it shows up as a diagnostic
         // if that ever happens.
         assert_eq!(
-            parse_ingredient(&json!([
-                {"item": "minecraft:blue_dye"},
-                [{"item": "minecraft:red_bed"}, {"item": "minecraft:green_bed"}],
-            ])),
+            parse_ingredient(
+                &json!([
+                    {"item": "minecraft:blue_dye"},
+                    [{"item": "minecraft:red_bed"}, {"item": "minecraft:green_bed"}],
+                ]),
+                REGISTRY
+            ),
             None,
         );
     }
 
     #[test]
     fn rejects_unrecognized_shapes() {
-        assert_eq!(parse_ingredient(&json!({"type": "forge:compound"})), None);
+        assert_eq!(
+            parse_ingredient(&json!({"type": "forge:compound"}), REGISTRY),
+            None
+        );
     }
 }

@@ -9,7 +9,7 @@
 //! authors may then want to remove those recipes, and instead supply one of their own (in the
 //! case of omnium: "take all possible elements and turn them into X omnium nuggets").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::sync::OnceLock;
 
@@ -20,14 +20,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use toml::de::Error as TomlError;
 
-use super::ingredient::Leaf;
 use super::path::Path;
 use super::{
-    RecipeDraft, Resolver, resolve_leaves, resolve_output_id, slot_tag, with_namespace,
+    Leaf, LeafKind, RecipeDraft, Resolver, resolve_leaves, resolve_output_id, slot_tag,
+    with_namespace,
 };
 use crate::model::{Output, Slot};
 
-/// Where a [`MemberCase::Item`]'s base id comes from.
+/// Where a [`MemberSource::Item`]'s base id comes from.
 #[derive(Debug)]
 enum BaseRef {
     /// Read the base id from this path.
@@ -39,8 +39,8 @@ enum BaseRef {
     Literal(String),
 }
 
-/// A value found alongside a [`MemberCase::Item`]'s base id that should mark it as a different
-/// item.
+/// A value found alongside a [`MemberSource::Item`]'s base id that should mark it as a
+/// different item.
 ///
 /// If present, this is appended to the Id.
 ///
@@ -72,8 +72,18 @@ enum IdSuffix {
 ///
 /// Tried in order against one array entry until one resolves, see [`extract_leaf`].
 #[derive(Debug)]
-enum MemberCase {
-    /// A specific item or fluid id, optionally discriminated.
+struct MemberCase {
+    /// Where the entry or tag id comes from.
+    source: MemberSource,
+    /// The full name of the registry the entry is in, or the tag is of, e.g.
+    /// `minecraft:fluid`.
+    registry: String,
+}
+
+/// Where a [`MemberCase`]'s entry or tag id comes from.
+#[derive(Debug)]
+enum MemberSource {
+    /// A specific entry's id, optionally discriminated.
     Item {
         /// Where the base id comes from.
         base: BaseRef,
@@ -166,7 +176,7 @@ pub enum ShapesError {
     Deserialize(#[from] TomlError),
     /// A `[[shape.*.input]]`/`[[shape.*.output]]` member entry didn't name exactly one
     /// of `item`, `tag`, `literal_item`; or it paired `tag` with a `id_suffix`, which
-    /// doesn't apply to tags.
+    /// doesn't apply to tags. (A missing `registry` is a [`Self::Deserialize`] error.)
     #[error("{shape}'s {slot_kind}[{slot_index}]'s member[{member_index}]: {reason}")]
     InvalidMember {
         /// The shape this member entry belongs to.
@@ -228,6 +238,8 @@ struct RawSlotSpec {
 /// A raw `member` entry.
 #[derive(Debug, Deserialize)]
 struct RawMemberCase {
+    /// See [`MemberCase::registry`]. Required, there's no default registry.
+    registry: String,
     /// See [`BaseRef::Path`], for an item/fluid member.
     item: Option<Path>,
     /// A tag member, read from this path.
@@ -330,6 +342,16 @@ impl Shapes {
         })
     }
 
+    /// The full name of every registry some shape's member is of, e.g. `minecraft:fluid`.
+    pub(super) fn registries(&self) -> BTreeSet<&str> {
+        self.by_name
+            .values()
+            .flat_map(|shape| shape.inputs.iter().chain(&shape.outputs))
+            .flat_map(|slot| &slot.members)
+            .map(|member| member.registry.as_str())
+            .collect()
+    }
+
     /// The shape to use for `recipe_type`, if any.
     ///
     /// An exact match in `types`, else a match on `recipe_type`'s namespace in `namespaces`.
@@ -367,7 +389,10 @@ fn resolve_member_case(
                 "`tag` can't be combined with `item`, `literal_item` or `id_suffix`",
             ))
         } else {
-            Ok(MemberCase::Tag(path))
+            Ok(MemberCase {
+                source: MemberSource::Tag(path),
+                registry: raw.registry,
+            })
         };
     }
 
@@ -406,7 +431,10 @@ fn resolve_member_case(
         }
     };
 
-    Ok(MemberCase::Item { base, id_suffix })
+    Ok(MemberCase {
+        source: MemberSource::Item { base, id_suffix },
+        registry: raw.registry,
+    })
 }
 
 /// Turns one raw `[[shape.*.input]]`/`[[shape.*.output]]` table into a [`SlotSpec`].
@@ -434,18 +462,29 @@ fn resolve_slot_spec(
 
 /// Tries each of `members` against `node` in order, returning the first that resolves.
 ///
-/// For [`MemberCase::Item`], an [`IdSuffix`] that doesn't resolve on `node` just means this
+/// For [`MemberSource::Item`], an [`IdSuffix`] that doesn't resolve on `node` just means this
 /// particular entry doesn't have one. In this case, we use the base id unsuffixed, and this is
 /// not treated as an error. In fact, most recipes in modern Gregtech do not have NBT.
-fn extract_leaf(node: &Value, members: &[MemberCase]) -> Option<Leaf> {
+///
+/// # Errors
+///
+/// If no member resolves, or one names a registry `resolver` doesn't know.
+fn extract_leaf(
+    node: &Value,
+    members: &[MemberCase],
+    resolver: &Resolver<'_>,
+) -> Result<Leaf, String> {
     for member in members {
-        match member {
-            MemberCase::Tag(path) => {
+        match &member.source {
+            MemberSource::Tag(path) => {
                 if let Some(tag) = path.resolve(node).and_then(Value::as_str) {
-                    return Some(Leaf::Tag(with_namespace(tag).into_owned()));
+                    return Ok(Leaf {
+                        registry: resolver.registry(&member.registry)?,
+                        kind: LeafKind::Tag(with_namespace(tag).into_owned()),
+                    });
                 }
             }
-            MemberCase::Item { base, id_suffix } => {
+            MemberSource::Item { base, id_suffix } => {
                 let maybe_base = match base {
                     BaseRef::Path(path) => path
                         .resolve(node)
@@ -456,12 +495,14 @@ fn extract_leaf(node: &Value, members: &[MemberCase]) -> Option<Leaf> {
                 let Some(base_id) = maybe_base else {
                     continue;
                 };
-                let id = fold_id_suffix(base_id, id_suffix.as_ref(), node);
-                return Some(Leaf::Item(id));
+                return Ok(Leaf {
+                    registry: resolver.registry(&member.registry)?,
+                    kind: LeafKind::Item(fold_id_suffix(base_id, id_suffix.as_ref(), node)),
+                });
             }
         }
     }
-    None
+    Err("unrecognized member shape".to_owned())
 }
 
 /// Appends `id_suffix`'s value onto `base_id`, if it resolves on `node`.
@@ -560,9 +601,7 @@ fn extract_input_slots(
 
     let mut slots = Vec::with_capacity(entries.len());
     for entry in entries {
-        let leaf = extract_leaf(entry, &spec.members)
-            .ok_or_else(|| "unrecognized member shape".to_owned())?;
-        let leaves = [leaf];
+        let leaves = [extract_leaf(entry, &spec.members, resolver)?];
         let count = resolve_count(spec.count.as_ref(), entry)?;
         let chance = resolve_chance(spec.chance.as_ref(), entry)?;
         let members = resolve_leaves(&leaves, resolver)?;
@@ -588,12 +627,14 @@ fn extract_output_slots(
 
     let mut outputs = Vec::with_capacity(entries.len());
     for entry in entries {
-        let leaf = extract_leaf(entry, &spec.members)
-            .ok_or_else(|| "unrecognized member shape".to_owned())?;
-        let Leaf::Item(id) = leaf else {
+        let Leaf {
+            registry,
+            kind: LeafKind::Item(id),
+        } = extract_leaf(entry, &spec.members, resolver)?
+        else {
             return Err("an output resolved to a tag, not a concrete item".to_owned());
         };
-        let item = resolve_output_id(&id, resolver);
+        let item = resolve_output_id(registry, &id, resolver);
         let count = resolve_count(spec.count.as_ref(), entry)?;
         let chance = resolve_chance(spec.chance.as_ref(), entry)?;
         outputs.push(Output::new(item, count, chance));
@@ -645,18 +686,40 @@ pub(super) fn apply(
               these are not format arguments"
 )]
 mod tests {
-    use core::cell::RefCell;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     use serde_json::json;
 
-    use super::Shapes;
-    use crate::ingest::{ItemInterner, PlainResolverParts, Resolver};
-    use crate::model::ItemIndex;
+    use super::{Shapes, ShapesError};
+    use crate::ingest::PlainResolverParts;
 
     #[test]
     fn builtin_shapes_parse_without_error() {
         let _: &Shapes = Shapes::builtin();
+    }
+
+    #[test]
+    fn registries_are_every_registry_a_member_names() {
+        assert_eq!(
+            Shapes::builtin().registries(),
+            BTreeSet::from(["minecraft:fluid", "minecraft:item"])
+        );
+    }
+
+    #[test]
+    fn a_member_without_a_registry_is_an_error() {
+        let source = r#"
+            [[shape.flat.input]]
+            path = "input"
+            member = [{ item = "item" }]
+        "#;
+
+        let error = Shapes::parse(source).expect_err("registry is required");
+
+        assert!(
+            matches!(&error, ShapesError::Deserialize(inner) if inner.to_string().contains("registry")),
+            "expected a missing-registry error, got {error}"
+        );
     }
 
     /// `gtceu:macerator`, the real `macerate_hv_stainless_steel_buzzsaw` shape minus the
@@ -761,14 +824,29 @@ mod tests {
             (circuit_slot.chance() - 0.0).abs() < f32::EPSILON,
             "chance 0 makes the circuit a catalyst"
         );
-        let expected_circuit = parts
-            .interner
-            .borrow_mut()
-            .intern("gtceu:programmed_circuit{configuration:1}");
+        let expected_circuit = parts.interner.borrow_mut().intern(
+            PlainResolverParts::ITEM,
+            "gtceu:programmed_circuit{configuration:1}",
+        );
         assert_eq!(
             circuit_slot.members().iter().next().copied(),
             Some(expected_circuit),
             "circuit configuration 1 resolves to the real item, suffixed"
+        );
+
+        let fluid_slot = draft
+            .inputs
+            .iter()
+            .find(|slot| slot.chance() > 0.0)
+            .expect("the fluid slot is consumed");
+        let expected_fluid = parts
+            .interner
+            .borrow_mut()
+            .intern(PlainResolverParts::FLUID, "gtceu:naquadria_waste");
+        assert_eq!(
+            fluid_slot.members().iter().next().copied(),
+            Some(expected_fluid),
+            "a fluid member is interned in minecraft:fluid"
         );
 
         assert_eq!(draft.outputs.len(), 2);
@@ -807,10 +885,10 @@ mod tests {
 
         assert_eq!(draft.inputs.len(), 1);
         let input_slot = draft.inputs.first().expect("one input");
-        let expected = parts
-            .interner
-            .borrow_mut()
-            .intern("gtceu:hv_stainless_steel_buzzsaw{Damage:0,GT.Tool:{}}");
+        let expected = parts.interner.borrow_mut().intern(
+            PlainResolverParts::ITEM,
+            "gtceu:hv_stainless_steel_buzzsaw{Damage:0,GT.Tool:{}}",
+        );
         assert_eq!(input_slot.members().iter().next().copied(), Some(expected));
     }
 
@@ -822,21 +900,12 @@ mod tests {
             .shape_for("gtceu:arc_furnace")
             .expect("gtceu:arc_furnace is recipe_to_shape'ed to a shape");
 
-        let tag_set: BTreeSet<ItemIndex> = BTreeSet::new();
-        let tag_members: BTreeMap<String, &BTreeSet<ItemIndex>> =
-            BTreeMap::from([("forge:double_plates/rose_gold".to_owned(), &tag_set)]);
-        let tag_index: BTreeMap<String, u32> =
-            BTreeMap::from([("forge:double_plates/rose_gold".to_owned(), 0)]);
-        let interner = RefCell::new(ItemInterner::default());
-        let direct_refs = RefCell::new(BTreeSet::new());
-        let used_tags = RefCell::new(BTreeSet::new());
-        let resolver = Resolver {
-            tag_index: &tag_index,
-            tag_members: &tag_members,
-            interner: &interner,
-            direct_refs: &direct_refs,
-            used_tags: &used_tags,
-        };
+        let parts = PlainResolverParts::default().with_tag(
+            PlainResolverParts::ITEM,
+            "forge:double_plates/rose_gold",
+            BTreeSet::new(),
+        );
+        let resolver = parts.resolver();
 
         let value = json!({
             "type": "gtceu:arc_furnace",

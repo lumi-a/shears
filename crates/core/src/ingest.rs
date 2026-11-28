@@ -2,12 +2,16 @@
 //!
 //! Problems turn into `Diagnostic`s in the returned `ParseReport`.
 //!
-//! No item or fluid id's index is final until every recipe file has been seen. Everything
-//! passes through `ItemInterner` during a single pass over the recipe files. The registries
-//! (`registries/item.json`, `registries/fluid.json`) and the tag files are still read first,
-//! but only to get the plain sets of known ids as strings. Once every recipe has been seen,
-//! `ItemInterner::finish` merges every referenced id with every registered one, sorts
-//! the result, and hands back a table to remap every provisional index to its final one.
+//! An item is an entry of one registry, and is told apart from others by its registry and its
+//! id together. The registries are `minecraft:item`, which the built-in vanilla adapters read,
+//! and every one parsing.toml's members name, e.g. `minecraft:fluid` or `mekanism:gas`.
+//!
+//! No item's index is final until every recipe file has been seen. Everything passes through
+//! `ItemInterner` during a single pass over the recipe files. Each registry's file (e.g.
+//! `registries/fluid.json`) and tag files are still read first, but only to get the plain sets
+//! of known ids as strings. Once every recipe has been seen, `ItemInterner::finish` merges
+//! every referenced id with every registered one, sorts the result, and hands back a table to
+//! remap every provisional index to its final one.
 //!
 //! This also means no id's reference can ever fail to resolve during parsing. A typo'd item id
 //! gets interned exactly like a real one and is reported afterwards once the full registry
@@ -28,20 +32,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use self::ingredient::Leaf;
 use self::interner::{ItemInterner, remap_index, remap_item_indices, resolve_referenced};
 use self::recipes::parse_recipes;
 use self::shapes::ShapesError;
 use self::tags::{read_registries_and_tags, resolve_all_tags};
 use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
 
-/// The registries every graph has, sorted, so [`FLUID_REGISTRY`] and [`ITEM_REGISTRY`] are
-/// their indices.
-const REGISTRIES: [&str; 2] = ["minecraft:fluid", "minecraft:item"];
-/// Index of `minecraft:fluid` in [`REGISTRIES`].
-const FLUID_REGISTRY: RegistryIndex = RegistryIndex::new(0);
-/// Index of `minecraft:item` in [`REGISTRIES`].
-const ITEM_REGISTRY: RegistryIndex = RegistryIndex::new(1);
+/// The registry the built-in vanilla adapters read, so every graph has it.
+const ITEM_REGISTRY: &str = "minecraft:item";
 
 /// This crate's reference recipe-shape config, as plain TOML text.
 ///
@@ -68,13 +66,17 @@ pub enum About {
         /// Its path. See in [`RawFile::path`].
         path: String,
     },
-    /// A tag.
+    /// A tag of one registry.
     Tag {
-        /// Its id.
+        /// The registry's full name, e.g. `minecraft:fluid`.
+        registry: String,
+        /// The tag's id.
         id: String,
     },
-    /// An item or fluid.
+    /// An entry of one registry, e.g. an item or fluid.
     Item {
+        /// The registry's full name, e.g. `minecraft:fluid`.
+        registry: String,
         /// Its id.
         id: String,
     },
@@ -86,14 +88,20 @@ impl About {
         Self::File { path: path.into() }
     }
 
-    /// The tag `id`.
-    fn tag(id: impl Into<String>) -> Self {
-        Self::Tag { id: id.into() }
+    /// `registry`'s tag `id`.
+    fn tag(registry: impl Into<String>, id: impl Into<String>) -> Self {
+        Self::Tag {
+            registry: registry.into(),
+            id: id.into(),
+        }
     }
 
-    /// The item or fluid `id`.
-    fn item(id: impl Into<String>) -> Self {
-        Self::Item { id: id.into() }
+    /// `registry`'s entry `id`.
+    fn item(registry: impl Into<String>, id: impl Into<String>) -> Self {
+        Self::Item {
+            registry: registry.into(),
+            id: id.into(),
+        }
     }
 }
 
@@ -115,8 +123,28 @@ pub struct ParseReport {
     pub diagnostics: Vec<Diagnostic>,
     /// Number of recipe files seen, by their declared `type`.
     pub recipe_type_counts: BTreeMap<String, u32>,
-    /// Every registered id that no recipe or tag ever references, sorted.
-    pub registered_but_unreferenced: Vec<String>,
+    /// Every registered entry that no recipe or tag ever references, sorted by registry and
+    /// then id.
+    pub registered_but_unreferenced: Vec<Entry>,
+}
+
+/// An entry of one registry, by the registry's full name and its own id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Entry {
+    /// The registry's full name, e.g. `minecraft:fluid`.
+    pub registry: String,
+    /// Its id.
+    pub id: String,
+}
+
+/// One registry's entries and tags, as read from the export.
+#[derive(Debug, Default)]
+struct RegistryContents {
+    /// Every id in the registry's file.
+    keys: BTreeSet<String>,
+    /// Every one of its tags' raw members, not tag-resolved yet.
+    raw_tags: BTreeMap<String, Vec<String>>,
 }
 
 impl ParseReport {
@@ -129,16 +157,22 @@ impl ParseReport {
     }
 }
 
-/// What `tags::read_registries_and_tags` read.
-struct RegistriesAndTags {
-    /// Every id in `registries/item.json`.
-    item_keys: BTreeSet<String>,
-    /// Every id in `registries/fluid.json`.
-    fluid_keys: BTreeSet<String>,
-    /// Every tag's raw members, not tag-resolved yet.
-    raw_tags: BTreeMap<String, Vec<String>>,
-    /// The ids of the tags only a fluid tag file defines.
-    fluid_only_tags: BTreeSet<String>,
+/// A single concrete alternative in an ingredient's OR-list, of one registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Leaf {
+    /// The registry of the entry, or of the tag.
+    registry: RegistryIndex,
+    /// The entry, or the tag of entries.
+    kind: LeafKind,
+}
+
+/// What a [`Leaf`] stands for: either singleton, or tag-set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LeafKind {
+    /// A single entry, by id.
+    Item(String),
+    /// Every entry of a tag, by the tag's id.
+    Tag(String),
 }
 
 /// A recipe, as read from its JSON, already resolved to provisional ids.
@@ -161,20 +195,52 @@ struct RecipeDraft {
 
 /// The lookups used while parsing the recipe files.
 struct Resolver<'a> {
-    /// Index into [`Graph::tags`] for the tags.
-    tag_index: &'a BTreeMap<String, u32>,
-    /// Resolved, transitively-expanded members for every tag in `tag_index`, already interned
-    /// (provisionally, same as every other [`ItemIndex`] here, not final until
-    /// [`ItemInterner::finish`]).
-    tag_members: &'a BTreeMap<String, &'a BTreeSet<ItemIndex>>,
-    /// Every item/fluid id seen so far, interned as it's first referenced. See
-    /// [`ItemInterner`].
+    /// Every registry's full name, as in [`Graph::registries`].
+    registries: &'a [String],
+    /// Every registry's full name to its index into `registries`.
+    registry_index: &'a BTreeMap<String, RegistryIndex>,
+    /// The index of [`ITEM_REGISTRY`], which the built-in vanilla adapters read.
+    item_registry: RegistryIndex,
+    /// For each registry, its tags' ids to their index into [`Graph::tags`].
+    tag_index: &'a [BTreeMap<String, u32>],
+    /// Resolved, transitively-expanded members for every tag, by its index into
+    /// [`Graph::tags`], already interned (provisionally, same as every other [`ItemIndex`]
+    /// here, not final until [`ItemInterner::finish`]).
+    tag_members: &'a [BTreeSet<ItemIndex>],
+    /// Every id seen so far, interned as it's first referenced. See [`ItemInterner`].
     interner: &'a RefCell<ItemInterner>,
     /// Ids directly named by some recipe's input leaf or output, as opposed to tag's members.
     /// See `used_tags` for that instead.
     direct_refs: &'a RefCell<BTreeSet<ItemIndex>>,
     /// Index into [`Graph::tags`], for each tag used by some recipe's input leaf.
     used_tags: &'a RefCell<BTreeSet<u32>>,
+}
+
+impl Resolver<'_> {
+    /// The index of the registry with this full name.
+    ///
+    /// # Errors
+    ///
+    /// If there's no such registry. Can't happen for a registry a shape names, since the
+    /// registries are made from those.
+    fn registry(&self, name: &str) -> Result<RegistryIndex, String> {
+        self.registry_index
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("unknown registry {name:?}"))
+    }
+
+    /// The full name of the registry at `registry`.
+    fn registry_name(&self, registry: RegistryIndex) -> &str {
+        self.registries
+            .get(registry.index())
+            .map_or("<unknown registry>", String::as_str)
+    }
+
+    /// The index into [`Graph::tags`] of `registry`'s tag `id`, if it has one.
+    fn tag_position(&self, registry: RegistryIndex, id: &str) -> Option<u32> {
+        self.tag_index.get(registry.index())?.get(id).copied()
+    }
 }
 
 /// Interns every item/fluid id referenced while parsing a recipe (directly, or via a tag's
@@ -221,47 +287,41 @@ pub fn ingest(
     let shapes = shapes::Shapes::parse(shapes_toml)?;
     let mut report = ParseReport::default();
 
-    let RegistriesAndTags {
-        item_keys,
-        fluid_keys,
-        raw_tags,
-        fluid_only_tags,
-    } = read_registries_and_tags(files, &mut report);
-    let registered: BTreeSet<&str> = item_keys
-        .iter()
-        .chain(fluid_keys.iter())
-        .map(String::as_str)
+    let registries: Vec<String> = shapes
+        .registries()
+        .into_iter()
+        .chain([ITEM_REGISTRY])
+        .map(str::to_owned)
+        .collect::<BTreeSet<String>>()
+        .into_iter()
         .collect();
+    let registry_index: BTreeMap<String, RegistryIndex> = registries
+        .iter()
+        .cloned()
+        .zip((0_u32..).map(RegistryIndex::new))
+        .collect();
+    let item_registry = registry_index
+        .get(ITEM_REGISTRY)
+        .copied()
+        .expect("ITEM_REGISTRY was added to the registries just above");
+    let contents = read_registries_and_tags(files, &registries, &mut report);
 
     // The interner is created before tags are resolved.
     // A tag's members are interned once here, instead of keeping it as tags and letting
     // recipes handle it. Tags are shared across recipes often, so this is more efficient.
-    let interner_cell = RefCell::new(ItemInterner::default());
+    let interner_cell = RefCell::new(ItemInterner::new(registries.len()));
     let (tags, provisional_tag_members) =
-        resolve_all_tags(&raw_tags, &registered, &interner_cell, &mut report);
-    let tag_index: BTreeMap<String, u32> = tags
-        .iter()
-        .enumerate()
-        .map(|(index, id)| {
-            (
-                id.clone(),
-                u32::try_from(index).expect(
-                    "fewer than u32::MAX tags. Please open an issue if this is a problem for you.",
-                ),
-            )
-        })
-        .collect();
-    let tag_members: BTreeMap<String, &BTreeSet<ItemIndex>> = tags
-        .iter()
-        .cloned()
-        .zip(provisional_tag_members.iter())
-        .collect();
+        resolve_all_tags(&contents, &registries, &interner_cell, &mut report);
+    let tag_index = tag_index_by_registry(&tags, registries.len());
 
     let direct_refs_cell: RefCell<BTreeSet<ItemIndex>> = RefCell::new(BTreeSet::new());
     let used_tags_cell: RefCell<BTreeSet<u32>> = RefCell::new(BTreeSet::new());
     let resolver = Resolver {
+        registries: &registries,
+        registry_index: &registry_index,
+        item_registry,
         tag_index: &tag_index,
-        tag_members: &tag_members,
+        tag_members: &provisional_tag_members,
         interner: &interner_cell,
         direct_refs: &direct_refs_cell,
         used_tags: &used_tags_cell,
@@ -272,16 +332,21 @@ pub fn ingest(
     let interner = interner_cell.into_inner();
     let referenced = resolve_referenced(
         &interner,
-        direct_refs_cell.into_inner(),
+        &direct_refs_cell.into_inner(),
         used_tags_cell.into_inner(),
         &provisional_tag_members,
     );
 
-    let (sorted_keys, remap) =
-        interner.finish(item_keys.iter().chain(fluid_keys.iter()).cloned());
+    let registered = contents
+        .iter()
+        .zip((0_u32..).map(RegistryIndex::new))
+        .flat_map(|(registry, index)| {
+            registry.keys.iter().map(move |key| (key.clone(), index))
+        });
+    let (sorted_keys, remap) = interner.finish(registered);
     remap_item_indices(&mut recipe_drafts, &remap);
 
-    let tag_members_by_id: Vec<BTreeSet<ItemIndex>> = provisional_tag_members
+    let tag_members: Vec<BTreeSet<ItemIndex>> = provisional_tag_members
         .iter()
         .map(|members| {
             members
@@ -294,19 +359,16 @@ pub fn ingest(
 
     let items = build_items(
         &sorted_keys,
-        &item_keys,
-        &fluid_keys,
+        &contents,
+        &registries,
         &referenced,
-        &tag_members_by_id,
+        &tag_members,
         &mut report,
     );
-
     let (recipes, rtypes) = build_recipes(recipe_drafts, &report.recipe_type_counts);
 
-    let registries = REGISTRIES.map(str::to_owned).to_vec();
-    let graph_tags = registry_tags(tags, &fluid_only_tags);
     Ok((
-        Graph::new(2, registries, items, recipes, graph_tags, rtypes),
+        Graph::new(2, registries, items, recipes, tags, rtypes),
         report,
     ))
 }
@@ -355,20 +417,22 @@ fn build_recipes(
     (recipes, rtypes)
 }
 
-/// Each of `tag_ids` as a [`Tag`] of the fluid registry if it's in `fluid_only`, else of the
-/// item registry.
-fn registry_tags(tag_ids: Vec<String>, fluid_only: &BTreeSet<String>) -> Vec<Tag> {
-    tag_ids
-        .into_iter()
-        .map(|id| {
-            let registry = if fluid_only.contains(&id) {
-                FLUID_REGISTRY
-            } else {
-                ITEM_REGISTRY
-            };
-            Tag::new(id, registry)
-        })
-        .collect()
+/// For each of `registry_count` registries, its tags' ids to their index into `tags`.
+///
+/// # Panics
+///
+/// If there are more than [`u32::MAX`] tags.
+fn tag_index_by_registry(tags: &[Tag], registry_count: usize) -> Vec<BTreeMap<String, u32>> {
+    let mut by_registry = vec![BTreeMap::new(); registry_count];
+    for (position, tag) in tags.iter().enumerate() {
+        let index = u32::try_from(position).expect(
+            "fewer than u32::MAX tags. Please open an issue if this is a problem for you.",
+        );
+        if let Some(registry) = by_registry.get_mut(tag.registry().index()) {
+            let _: Option<u32> = registry.insert(tag.id().to_owned(), index);
+        }
+    }
+    by_registry
 }
 
 /// Maps a raw file path under `recipes/` to the recipe id it defines.
@@ -406,30 +470,37 @@ pub fn recipe_path(id: &str) -> Option<String> {
     Some(format!("recipes/{namespace}/{name}.json"))
 }
 
-/// Builds the final `Item` list, in `sorted_keys`' order.
+/// Builds the final `Item` list, in `sorted_keys`' order. Each key is an id and its
+/// registry's index into `registries`, whose contents `contents` are in the same order.
 ///
-/// Classifies each key by checking `item_keys`/`fluid_keys`.
-/// - Both means a registered item/fluid collision. This is reported, and the item wins.
-/// - Neither means the key was only ever *referenced*, never registered. Either a synthetic
-///   id, or an unknown-to-the-registers item, in which case it's reported.
-/// - Also collects every registered id that's in neither `referenced` into
-///   [`ParseReport::registered_but_unreferenced`]. These are items or fluids that no recipe
-///   ever mentions, either directly or via a tag that some recipe actually uses. If a tag is
-///   used in some recipe, then all members of that tag count as referenced.
+/// - A key not in its registry was only ever *referenced*, never registered. Either a
+///   synthetic id, or an unknown-to-the-registers item, in which case it's reported.
+/// - Also collects every registered entry that's not in `referenced` into
+///   [`ParseReport::registered_but_unreferenced`]. These are entries that no recipe ever
+///   mentions, either directly or via a tag that some recipe actually uses. If a tag is used
+///   in some recipe, then all members of that tag count as referenced.
 fn build_items(
-    sorted_keys: &[String],
-    item_keys: &BTreeSet<String>,
-    fluid_keys: &BTreeSet<String>,
-    referenced: &BTreeSet<String>,
+    sorted_keys: &[(String, RegistryIndex)],
+    contents: &[RegistryContents],
+    registries: &[String],
+    referenced: &BTreeSet<(RegistryIndex, String)>,
     tag_members: &[BTreeSet<ItemIndex>],
     report: &mut ParseReport,
 ) -> Vec<Item> {
-    let all_registered: BTreeSet<&String> =
-        item_keys.iter().chain(fluid_keys.iter()).collect();
-    report.registered_but_unreferenced = all_registered
-        .into_iter()
-        .filter(|key| !referenced.contains(key.as_str()))
-        .cloned()
+    report.registered_but_unreferenced = contents
+        .iter()
+        .zip(registries)
+        .zip((0_u32..).map(RegistryIndex::new))
+        .flat_map(|((registry, name), index)| {
+            registry
+                .keys
+                .iter()
+                .filter(move |key| !referenced.contains(&(index, (*key).clone())))
+                .map(|key| Entry {
+                    registry: name.clone(),
+                    id: key.clone(),
+                })
+        })
         .collect();
 
     // This used to be really costly, we used to scan over every tag (O(item*tags)) for every
@@ -452,29 +523,20 @@ fn build_items(
     sorted_keys
         .iter()
         .zip(tags_by_item)
-        .map(|(key, item_tags)| {
-            let is_item = item_keys.contains(key);
-            let is_fluid = fluid_keys.contains(key);
-            let registry = if is_item && is_fluid {
+        .map(|((key, registry), item_tags)| {
+            let registered = contents
+                .get(registry.index())
+                .is_some_and(|registry_contents| registry_contents.keys.contains(key));
+            if !registered && !key.contains('{') {
+                let name = registries
+                    .get(registry.index())
+                    .map_or("<unknown registry>", String::as_str);
                 report.fail(
-                    About::item(key),
-                    "registered as both an item and a fluid, only the item will be kept",
+                    About::item(name, key),
+                    "referenced by a recipe, but not registered",
                 );
-                ITEM_REGISTRY
-            } else if is_fluid {
-                FLUID_REGISTRY
-            } else if is_item {
-                ITEM_REGISTRY
-            } else {
-                if !key.contains('{') {
-                    report.fail(
-                        About::item(key),
-                        "referenced by a recipe, but not a registered item or fluid",
-                    );
-                }
-                ITEM_REGISTRY
-            };
-            Item::new(key.clone(), registry, item_tags)
+            }
+            Item::new(key.clone(), *registry, item_tags)
         })
         .collect()
 }
@@ -486,21 +548,24 @@ fn resolve_leaves(
 ) -> Result<BTreeSet<ItemIndex>, String> {
     let mut out = BTreeSet::new();
     for leaf in leaves {
-        match leaf {
-            Leaf::Item(key) => {
-                let index = resolver.interner.borrow_mut().intern(key);
+        match &leaf.kind {
+            LeafKind::Item(id) => {
+                let index = resolver.interner.borrow_mut().intern(leaf.registry, id);
                 let _: bool = resolver.direct_refs.borrow_mut().insert(index);
                 let _: bool = out.insert(index);
             }
-            Leaf::Tag(tag_id) => {
-                let members = resolver
-                    .tag_members
-                    .get(tag_id.as_str())
-                    .ok_or_else(|| format!("unresolved tag {tag_id:?}"))?;
-                let tag_position = resolver.tag_index.get(tag_id.as_str()).copied().expect(
-                    "tag_index and tag_members are built from the same tags list, so share \
-                     the same keys",
-                );
+            LeafKind::Tag(id) => {
+                let unresolved = || {
+                    let name = resolver.registry_name(leaf.registry);
+                    format!("unresolved {name} tag {id:?}")
+                };
+                let tag_position = resolver
+                    .tag_position(leaf.registry, id)
+                    .ok_or_else(unresolved)?;
+                let members = usize::try_from(tag_position)
+                    .ok()
+                    .and_then(|position| resolver.tag_members.get(position))
+                    .ok_or_else(unresolved)?;
                 let _: bool = resolver.used_tags.borrow_mut().insert(tag_position);
                 out.extend(members.iter().copied());
             }
@@ -512,7 +577,12 @@ fn resolve_leaves(
 /// The tag this ingredient was expanded from.
 fn slot_tag(leaves: &[Leaf], resolver: &Resolver<'_>) -> Option<u32> {
     match leaves {
-        [Leaf::Tag(tag_id)] => resolver.tag_index.get(tag_id.as_str()).copied(),
+        [
+            Leaf {
+                registry,
+                kind: LeafKind::Tag(id),
+            },
+        ] => resolver.tag_position(*registry, id),
         _ => None,
     }
 }
@@ -576,24 +646,29 @@ pub fn validate_chance(raw: f32) -> Result<f32, String> {
     }
 }
 
-/// Resolves a bare output item or fluid id to its provisional [`ItemIndex`]. Never fails,
-/// see [`ItemInterner`].
-fn resolve_output_id(id: &str, resolver: &Resolver<'_>) -> ItemIndex {
-    let index = resolver.interner.borrow_mut().intern(id);
+/// Resolves the bare output id `id` of the registry at `registry` to its provisional
+/// [`ItemIndex`]. Never fails, see [`ItemInterner`].
+fn resolve_output_id(registry: RegistryIndex, id: &str, resolver: &Resolver<'_>) -> ItemIndex {
+    let index = resolver.interner.borrow_mut().intern(registry, id);
     let _: bool = resolver.direct_refs.borrow_mut().insert(index);
     index
 }
 
-/// Owned backing data for a tag-less [`Resolver`].
+/// Owned backing data for a [`Resolver`], with the registries `minecraft:fluid` and
+/// `minecraft:item`, which [`DEFAULT_SHAPES_TOML`] uses, and no tags but those added with
+/// [`Self::with_tag`].
 #[cfg(test)]
-#[derive(Default)]
 struct PlainResolverParts {
+    /// Backing for [`Resolver::registries`].
+    registries: Vec<String>,
+    /// Backing for [`Resolver::registry_index`].
+    registry_index: BTreeMap<String, RegistryIndex>,
     /// Backing for [`Resolver::interner`].
     interner: RefCell<ItemInterner>,
-    /// Backing for [`Resolver::tag_index`]. Always empty.
-    tag_index: BTreeMap<String, u32>,
-    /// Backing for [`Resolver::tag_members`]. Always empty.
-    tag_members: BTreeMap<String, &'static BTreeSet<ItemIndex>>,
+    /// Backing for [`Resolver::tag_index`].
+    tag_index: Vec<BTreeMap<String, u32>>,
+    /// Backing for [`Resolver::tag_members`].
+    tag_members: Vec<BTreeSet<ItemIndex>>,
     /// Backing for [`Resolver::direct_refs`].
     direct_refs: RefCell<BTreeSet<ItemIndex>>,
     /// Backing for [`Resolver::used_tags`].
@@ -602,14 +677,57 @@ struct PlainResolverParts {
 
 #[cfg(test)]
 impl PlainResolverParts {
+    /// The index of `minecraft:fluid`.
+    const FLUID: RegistryIndex = RegistryIndex::new(0);
+    /// The index of `minecraft:item`.
+    const ITEM: RegistryIndex = RegistryIndex::new(1);
+
+    /// Adds `registry`'s tag `id`, with these members.
+    fn with_tag(
+        mut self,
+        registry: RegistryIndex,
+        id: &str,
+        members: BTreeSet<ItemIndex>,
+    ) -> Self {
+        let tag = u32::try_from(self.tag_members.len()).expect("a few tags in a test");
+        if let Some(tags) = self.tag_index.get_mut(registry.index()) {
+            let _: Option<u32> = tags.insert(id.to_owned(), tag);
+        }
+        self.tag_members.push(members);
+        self
+    }
+
     /// Borrows a [`Resolver`] from this.
     fn resolver(&self) -> Resolver<'_> {
         Resolver {
+            registries: &self.registries,
+            registry_index: &self.registry_index,
+            item_registry: Self::ITEM,
             tag_index: &self.tag_index,
             tag_members: &self.tag_members,
             interner: &self.interner,
             direct_refs: &self.direct_refs,
             used_tags: &self.used_tags,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Default for PlainResolverParts {
+    fn default() -> Self {
+        let registries = vec!["minecraft:fluid".to_owned(), "minecraft:item".to_owned()];
+        Self {
+            registry_index: registries
+                .iter()
+                .cloned()
+                .zip((0_u32..).map(RegistryIndex::new))
+                .collect(),
+            interner: RefCell::new(ItemInterner::new(registries.len())),
+            tag_index: vec![BTreeMap::new(); registries.len()],
+            tag_members: Vec::new(),
+            registries,
+            direct_refs: RefCell::new(BTreeSet::new()),
+            used_tags: RefCell::new(BTreeSet::new()),
         }
     }
 }
@@ -621,14 +739,39 @@ impl PlainResolverParts {
               id_suffix suffixes, these are not format arguments"
 )]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        About, DEFAULT_SHAPES_TOML, ParseReport, PlainResolverParts, RawFile, build_items,
-        ingest, recipe_id_from_path, recipe_path, resolve_output_id, with_namespace,
+        About, DEFAULT_SHAPES_TOML, Entry, ParseReport, PlainResolverParts, RawFile,
+        RegistryContents, build_items, ingest, recipe_id_from_path, recipe_path,
+        resolve_output_id, with_namespace,
     };
-    use super::{FLUID_REGISTRY, ITEM_REGISTRY};
-    use crate::model::ItemIndex;
+    use crate::model::{ItemIndex, RegistryIndex};
+
+    /// The registries the `build_items` tests use, `minecraft:fluid` and `minecraft:item`.
+    fn registries() -> Vec<String> {
+        vec!["minecraft:fluid".to_owned(), "minecraft:item".to_owned()]
+    }
+
+    /// `minecraft:fluid` and `minecraft:item` with these registered ids, and no tags.
+    fn registered(fluids: &[&str], items: &[&str]) -> Vec<RegistryContents> {
+        let keys = |ids: &[&str]| ids.iter().copied().map(str::to_owned).collect();
+        vec![
+            RegistryContents {
+                keys: keys(fluids),
+                raw_tags: BTreeMap::new(),
+            },
+            RegistryContents {
+                keys: keys(items),
+                raw_tags: BTreeMap::new(),
+            },
+        ]
+    }
+
+    /// Each of `ids` of the registry at `registry`, as `build_items` takes them.
+    fn keys(ids: &[&str], registry: RegistryIndex) -> Vec<(String, RegistryIndex)> {
+        ids.iter().map(|&id| (id.to_owned(), registry)).collect()
+    }
 
     #[test]
     fn recipe_path_is_the_reverse_of_recipe_id_from_path() {
@@ -640,71 +783,59 @@ mod tests {
     }
 
     #[test]
-    fn an_id_registered_as_both_an_item_and_a_fluid_is_reported() {
-        let sorted_keys = vec!["nuclearcraft:plutonium_239".to_owned()];
-        let item_keys = BTreeSet::from(["nuclearcraft:plutonium_239".to_owned()]);
-        let fluid_keys = BTreeSet::from(["nuclearcraft:plutonium_239".to_owned()]);
-        let referenced: BTreeSet<String> = BTreeSet::new();
-        let mut report = ParseReport::default();
-
-        let items = build_items(
-            &sorted_keys,
-            &item_keys,
-            &fluid_keys,
-            &referenced,
-            &[],
-            &mut report,
-        );
-
-        assert_eq!(items.len(), 1, "the id collapses to one entry");
-        assert_eq!(items.first().expect("one item").registry(), ITEM_REGISTRY);
-        assert!(
-            report
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.message.contains("both an item and a fluid"))
-        );
-    }
-
-    #[test]
-    fn distinct_item_and_fluid_ids_are_reported_as_two_entries_without_a_collision_warning() {
+    fn the_same_id_in_two_registries_is_two_items_without_a_diagnostic() {
         let sorted_keys = vec![
-            "minecraft:iron_ingot".to_owned(),
-            "minecraft:water".to_owned(),
+            (
+                "nuclearcraft:plutonium_239".to_owned(),
+                PlainResolverParts::FLUID,
+            ),
+            (
+                "nuclearcraft:plutonium_239".to_owned(),
+                PlainResolverParts::ITEM,
+            ),
         ];
-        let item_keys = BTreeSet::from(["minecraft:iron_ingot".to_owned()]);
-        let fluid_keys = BTreeSet::from(["minecraft:water".to_owned()]);
-        let referenced: BTreeSet<String> = sorted_keys.iter().cloned().collect();
+        let contents = registered(
+            &["nuclearcraft:plutonium_239"],
+            &["nuclearcraft:plutonium_239"],
+        );
+        let referenced = sorted_keys
+            .iter()
+            .map(|(id, registry)| (*registry, id.clone()))
+            .collect();
         let mut report = ParseReport::default();
 
         let items = build_items(
             &sorted_keys,
-            &item_keys,
-            &fluid_keys,
+            &contents,
+            &registries(),
             &referenced,
             &[],
             &mut report,
         );
 
-        assert_eq!(items.len(), 2);
-        assert!(report.diagnostics.is_empty());
-        assert_eq!(items.first().expect("two items").registry(), ITEM_REGISTRY);
-        assert_eq!(items.get(1).expect("two items").registry(), FLUID_REGISTRY);
+        let registries: Vec<RegistryIndex> = items.iter().map(super::Item::registry).collect();
+        assert_eq!(
+            registries,
+            [PlainResolverParts::FLUID, PlainResolverParts::ITEM]
+        );
+        assert!(
+            report.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            report.diagnostics
+        );
     }
 
     #[test]
     fn a_registered_but_unreferenced_id_is_collected_separately_from_diagnostics() {
-        let sorted_keys = vec!["minecraft:dirt".to_owned()];
-        let item_keys = BTreeSet::from(["minecraft:dirt".to_owned()]);
-        let fluid_keys: BTreeSet<String> = BTreeSet::new();
-        let referenced: BTreeSet<String> = BTreeSet::new();
+        let sorted_keys = keys(&["minecraft:dirt"], PlainResolverParts::ITEM);
+        let contents = registered(&[], &["minecraft:dirt"]);
         let mut report = ParseReport::default();
 
         let items = build_items(
             &sorted_keys,
-            &item_keys,
-            &fluid_keys,
-            &referenced,
+            &contents,
+            &registries(),
+            &BTreeSet::new(),
             &[],
             &mut report,
         );
@@ -712,7 +843,10 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(
             report.registered_but_unreferenced,
-            vec!["minecraft:dirt".to_owned()]
+            vec![Entry {
+                registry: "minecraft:item".to_owned(),
+                id: "minecraft:dirt".to_owned(),
+            }]
         );
         assert!(
             report.diagnostics.is_empty(),
@@ -723,45 +857,55 @@ mod tests {
 
     #[test]
     fn a_referenced_but_unregistered_non_synthetic_id_is_reported_as_unknown() {
-        let sorted_keys = vec!["minecraft:made_up_item".to_owned()];
-        let item_keys: BTreeSet<String> = BTreeSet::new();
-        let fluid_keys: BTreeSet<String> = BTreeSet::new();
-        let referenced: BTreeSet<String> = sorted_keys.iter().cloned().collect();
+        // Registered as an item, but referenced as a fluid.
+        let sorted_keys = keys(&["minecraft:made_up_item"], PlainResolverParts::FLUID);
+        let contents = registered(&[], &["minecraft:made_up_item"]);
+        let referenced = BTreeSet::from([(
+            PlainResolverParts::FLUID,
+            "minecraft:made_up_item".to_owned(),
+        )]);
         let mut report = ParseReport::default();
 
         let items = build_items(
             &sorted_keys,
-            &item_keys,
-            &fluid_keys,
+            &contents,
+            &registries(),
             &referenced,
             &[],
             &mut report,
         );
 
         assert_eq!(items.len(), 1, "it still gets an entry, just a flagged one");
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.about
-                == About::Item {
-                    id: "minecraft:made_up_item".to_owned(),
-                }
-                && diagnostic
-                    .message
-                    .contains("not a registered item or fluid")
-        }));
+        let diagnostics: Vec<(&About, &str)> = report
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (&diagnostic.about, diagnostic.message.as_str()))
+            .collect();
+        assert_eq!(
+            diagnostics,
+            [(
+                &About::item("minecraft:fluid", "minecraft:made_up_item"),
+                "referenced by a recipe, but not registered"
+            )]
+        );
     }
 
     #[test]
     fn a_referenced_synthetic_id_is_not_reported_as_unknown() {
-        let sorted_keys = vec!["gtceu:programmed_circuit{configuration:1}".to_owned()];
-        let item_keys: BTreeSet<String> = BTreeSet::new();
-        let fluid_keys: BTreeSet<String> = BTreeSet::new();
-        let referenced: BTreeSet<String> = sorted_keys.iter().cloned().collect();
+        let sorted_keys = keys(
+            &["gtceu:programmed_circuit{configuration:1}"],
+            PlainResolverParts::ITEM,
+        );
+        let referenced = BTreeSet::from([(
+            PlainResolverParts::ITEM,
+            "gtceu:programmed_circuit{configuration:1}".to_owned(),
+        )]);
         let mut report = ParseReport::default();
 
         let items = build_items(
             &sorted_keys,
-            &item_keys,
-            &fluid_keys,
+            &registered(&[], &[]),
+            &registries(),
             &referenced,
             &[],
             &mut report,
@@ -796,11 +940,14 @@ mod tests {
         let parts = PlainResolverParts::default();
         let resolver = parts.resolver();
 
-        let first = resolve_output_id("gtceu:programmed_circuit{configuration:1}", &resolver);
-        let second = resolve_output_id("gtceu:programmed_circuit{configuration:1}", &resolver);
+        let item = PlainResolverParts::ITEM;
+        let first =
+            resolve_output_id(item, "gtceu:programmed_circuit{configuration:1}", &resolver);
+        let second =
+            resolve_output_id(item, "gtceu:programmed_circuit{configuration:1}", &resolver);
         assert_eq!(first, second, "interning the same key is stable");
 
-        let unrelated = resolve_output_id("minecraft:made_up_item", &resolver);
+        let unrelated = resolve_output_id(item, "minecraft:made_up_item", &resolver);
         assert_ne!(
             unrelated, first,
             "a different key gets a different (still provisional) index -- resolution never \
@@ -936,9 +1083,71 @@ mod tests {
 
         assert_eq!(
             report.registered_but_unreferenced,
-            vec!["minecraft:stone".to_owned()],
+            vec![Entry {
+                registry: "minecraft:item".to_owned(),
+                id: "minecraft:stone".to_owned(),
+            }],
             "forge:stones is never used by a recipe, so minecraft:dirt (via forge:dirts) and \
              minecraft:planks (a direct output) should be the only ids counted as referenced"
         );
+    }
+
+    /// A GTCEu recipe making `gtceu:silicon` the fluid from `gtceu:silicon` the item (a
+    /// made-up pairing, but both ids are real): two items, each in its own registry.
+    #[test]
+    fn a_fluid_and_an_item_of_the_same_id_ingest_as_two_items() {
+        let files = [
+            RawFile {
+                path: "registries/item.json".to_owned(),
+                bytes: br#"{"gtceu:silicon": "c"}"#.to_vec(),
+            },
+            RawFile {
+                path: "registries/fluid.json".to_owned(),
+                bytes: br#"{"gtceu:silicon": "c"}"#.to_vec(),
+            },
+            RawFile {
+                path: "recipes/gtceu/extractor/silicon.json".to_owned(),
+                bytes: br#"{
+                    "type": "gtceu:extractor",
+                    "duration": 100,
+                    "inputs": {"item": [
+                        {"content": {"type": "gtceu:sized", "count": 1, "ingredient": {"item": "gtceu:silicon"}}}
+                    ]},
+                    "outputs": {"fluid": [
+                        {"content": {"amount": 144, "value": [{"fluid": "gtceu:silicon"}]}}
+                    ]}
+                }"#
+                .to_vec(),
+            },
+        ];
+
+        let (graph, report) =
+            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+
+        assert!(
+            report.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            report.diagnostics
+        );
+        let items: Vec<(&str, &str)> = graph
+            .items()
+            .iter()
+            .map(|item| (item.id(), graph.registry(item.registry())))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("gtceu:silicon", "minecraft:fluid"),
+                ("gtceu:silicon", "minecraft:item")
+            ]
+        );
+        let recipe = graph.recipes().first().expect("one recipe");
+        let input = recipe.inputs().first().expect("one input");
+        let output = recipe.outputs().first().expect("one output");
+        assert_eq!(
+            input.members().iter().copied().collect::<Vec<_>>(),
+            [ItemIndex::new(1)]
+        );
+        assert_eq!(output.item(), ItemIndex::new(0));
     }
 }

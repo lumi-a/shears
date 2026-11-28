@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::ingredient::parse_ingredient;
-use super::{consumed_slot, resolve_output_id, RecipeDraft, Resolver};
+use super::{RecipeDraft, Resolver, consumed_slot, resolve_output_id};
 use crate::model::Output;
 
 /// Reads a JSON number as `u32`.
@@ -31,7 +31,7 @@ fn parse_result_object(value: &Value, resolver: &Resolver<'_>) -> Result<Output,
         Some(count_value) => as_u32(count_value)
             .ok_or_else(|| "`result.count` exists but is not a number".to_owned())?,
     };
-    let item = resolve_output_id(id, resolver);
+    let item = resolve_output_id(resolver.item_registry, id, resolver);
     Ok(Output::new(item, count, 1.0))
 }
 
@@ -41,7 +41,7 @@ fn parse_result_object(value: &Value, resolver: &Resolver<'_>) -> Result<Output,
 fn parse_result(value: &Value, resolver: &Resolver<'_>) -> Result<Output, String> {
     match value {
         Value::String(id) => {
-            let item = resolve_output_id(id, resolver);
+            let item = resolve_output_id(resolver.item_registry, id, resolver);
             Ok(Output::new(item, 1, 1.0))
         }
         Value::Object(_) => parse_result_object(value, resolver),
@@ -104,7 +104,7 @@ pub(super) fn crafting_shaped(
             // Not our business.
             continue;
         };
-        let leaves = parse_ingredient(ingredient_value)
+        let leaves = parse_ingredient(ingredient_value, resolver.item_registry)
             .ok_or_else(|| format!("unrecognized ingredient shape for key {symbol:?}"))?;
         let slot = consumed_slot(&leaves, cell_count, resolver)
             .map_err(|error| format!("key {symbol:?}: {error}"))?;
@@ -144,9 +144,9 @@ pub(super) fn crafting_shapeless(
         .and_then(Value::as_array)
         .ok_or_else(|| "missing or malformed `ingredients`".to_owned())?;
 
-    let mut merged: Vec<(Vec<super::ingredient::Leaf>, u32)> = Vec::new();
+    let mut merged: Vec<(Vec<super::Leaf>, u32)> = Vec::new();
     for ingredient_value in ingredients {
-        let leaves = parse_ingredient(ingredient_value)
+        let leaves = parse_ingredient(ingredient_value, resolver.item_registry)
             .ok_or_else(|| "unrecognized ingredient shape in `ingredients`".to_owned())?;
         if let Some(existing) = merged.iter_mut().find(|(existing, _)| *existing == leaves) {
             existing.1 += 1;
@@ -185,7 +185,7 @@ pub(super) fn cooking(
     let ingredient_value = value
         .get("ingredient")
         .ok_or_else(|| "missing `ingredient`".to_owned())?;
-    let leaves = parse_ingredient(ingredient_value)
+    let leaves = parse_ingredient(ingredient_value, resolver.item_registry)
         .ok_or_else(|| "unrecognized ingredient shape in `ingredient`".to_owned())?;
     let input = consumed_slot(&leaves, 1, resolver)?;
 
@@ -223,7 +223,7 @@ pub(super) fn stonecutting(
     let ingredient_value = value
         .get("ingredient")
         .ok_or_else(|| "missing `ingredient`".to_owned())?;
-    let leaves = parse_ingredient(ingredient_value)
+    let leaves = parse_ingredient(ingredient_value, resolver.item_registry)
         .ok_or_else(|| "unrecognized ingredient shape in `ingredient`".to_owned())?;
     let input = consumed_slot(&leaves, 1, resolver)?;
 
@@ -231,7 +231,7 @@ pub(super) fn stonecutting(
         .get("result")
         .and_then(Value::as_str)
         .ok_or_else(|| "`result` is not a bare item id".to_owned())?;
-    let output_item = resolve_output_id(result, resolver);
+    let output_item = resolve_output_id(resolver.item_registry, result, resolver);
     let count = match value.get("count") {
         None => 1,
         Some(count_value) => {
@@ -258,7 +258,7 @@ pub(super) fn smithing_transform(
     let mut inputs = Vec::new();
     for key in ["template", "base", "addition"] {
         let ingredient_value = value.get(key).ok_or_else(|| format!("missing {key:?}"))?;
-        let leaves = parse_ingredient(ingredient_value)
+        let leaves = parse_ingredient(ingredient_value, resolver.item_registry)
             .ok_or_else(|| format!("unrecognized ingredient shape in {key:?}"))?;
         inputs.push(
             consumed_slot(&leaves, 1, resolver)
@@ -282,15 +282,14 @@ pub(super) fn smithing_transform(
 
 #[cfg(test)]
 mod tests {
-    use core::cell::RefCell;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     use serde_json::json;
 
     use super::{
         cooking, crafting_shaped, crafting_shapeless, smithing_transform, stonecutting,
     };
-    use crate::ingest::{ItemInterner, PlainResolverParts, Resolver};
+    use crate::ingest::PlainResolverParts;
     use crate::model::ItemIndex;
 
     #[test]
@@ -316,7 +315,7 @@ mod tests {
         let expected = parts
             .interner
             .borrow_mut()
-            .intern("minecraft:acacia_trapdoor");
+            .intern(PlainResolverParts::ITEM, "minecraft:acacia_trapdoor");
         assert_eq!(output.item(), expected);
         assert_eq!(output.count(), 2);
     }
@@ -370,21 +369,12 @@ mod tests {
 
     #[test]
     fn crafting_shapeless_merges_duplicate_ingredients_into_one_slot() {
-        let tag_index: BTreeMap<String, u32> =
-            BTreeMap::from([("minecraft:acacia_logs".to_owned(), 0)]);
-        let acacia_logs: BTreeSet<ItemIndex> = BTreeSet::from([ItemIndex::new(0)]);
-        let tag_members: BTreeMap<String, &BTreeSet<ItemIndex>> =
-            BTreeMap::from([("minecraft:acacia_logs".to_owned(), &acacia_logs)]);
-        let interner = RefCell::new(ItemInterner::default());
-        let direct_refs = RefCell::new(BTreeSet::new());
-        let used_tags = RefCell::new(BTreeSet::new());
-        let resolver = Resolver {
-            tag_index: &tag_index,
-            tag_members: &tag_members,
-            interner: &interner,
-            direct_refs: &direct_refs,
-            used_tags: &used_tags,
-        };
+        let parts = PlainResolverParts::default().with_tag(
+            PlainResolverParts::ITEM,
+            "minecraft:acacia_logs",
+            BTreeSet::from([ItemIndex::new(0)]),
+        );
+        let resolver = parts.resolver();
 
         let draft = crafting_shapeless(
             "minecraft:acacia_planks".to_owned(),
@@ -420,7 +410,10 @@ mod tests {
         .expect("a well-formed cooking recipe");
 
         let output = draft.outputs.first().expect("one output");
-        let expected = parts.interner.borrow_mut().intern("minecraft:baked_potato");
+        let expected = parts
+            .interner
+            .borrow_mut()
+            .intern(PlainResolverParts::ITEM, "minecraft:baked_potato");
         assert_eq!(output.item(), expected);
         assert_eq!(draft.ticks, Some(200));
     }
@@ -448,7 +441,7 @@ mod tests {
         let expected = parts
             .interner
             .borrow_mut()
-            .intern("projectred_core:infused_silicon");
+            .intern(PlainResolverParts::ITEM, "projectred_core:infused_silicon");
         assert_eq!(output.item(), expected);
         assert_eq!(output.count(), 2);
     }
@@ -496,7 +489,7 @@ mod tests {
         let expected = parts
             .interner
             .borrow_mut()
-            .intern("minecraft:netherite_leggings");
+            .intern(PlainResolverParts::ITEM, "minecraft:netherite_leggings");
         assert_eq!(output.item(), expected);
     }
 }

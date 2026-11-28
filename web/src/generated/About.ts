@@ -9,9 +9,17 @@ export type About = { "kind": "file",
  */
 path: string, } | { "kind": "tag", 
 /**
- * Its id.
+ * The registry's full name, e.g. `minecraft:fluid`.
+ */
+registry: string, 
+/**
+ * The tag's id.
  */
 id: string, } | { "kind": "item", 
+/**
+ * The registry's full name, e.g. `minecraft:fluid`.
+ */
+registry: string, 
 /**
  * Its id.
  */

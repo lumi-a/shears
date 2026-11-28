@@ -5,74 +5,94 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{About, ItemInterner, ParseReport, RawFile, RegistriesAndTags, with_namespace};
-use crate::model::ItemIndex;
+use super::{About, ItemInterner, ParseReport, RawFile, RegistryContents, with_namespace};
+use crate::model::{ItemIndex, RegistryIndex, Tag};
 
-/// Reads `registries/item.json`, `registries/fluid.json`, and every item and fluid tag file
-/// (`tags/minecraft/item/**`, `tags/minecraft/fluid/**`), returning raw members that aren't
-/// tag-resolved yet.
+/// The path of `registry`'s file in the export, e.g. `registries/fluid.json` for
+/// `minecraft:fluid` and `registries/gas.json` for `mekanism:gas`.
 ///
-/// Item and fluid tags share one namespace here, same as `Slot`/`Item` don't otherwise
-/// distinguish "an item tag" from "a fluid tag". So when both define a tag, the item tag is
-/// kept and the collision reported. A recipe asking for the fluid tag then gets the item
-/// tag's members. Keeping them apart needs the shapes to say which slots hold fluids.
+/// The export leaves the registry's namespace out of the path.
+fn registry_file(registry: &str) -> String {
+    let path = registry.split_once(':').map_or(registry, |(_, path)| path);
+    format!("registries/{path}.json")
+}
+
+/// The folder of `registry`'s tag files in the export, e.g. `tags/minecraft/fluid/` for
+/// `minecraft:fluid` and `tags/mekanism/gas/` for `mekanism:gas`.
+fn tag_folder(registry: &str) -> String {
+    let (namespace, path) = registry.split_once(':').unwrap_or(("minecraft", registry));
+    format!("tags/{namespace}/{path}/")
+}
+
+/// Reads the file and every tag file of each of `registries` (full names, e.g.
+/// `minecraft:fluid`), returning each one's ids and raw tag members, which aren't
+/// tag-resolved yet, in the same order.
 ///
-/// TODO: Should we distinguish the two, for sake of performance?
+/// A registry without a file in the export is reported. One tag file belongs to the registry
+/// whose tag folder is the longest that it's in.
 pub(super) fn read_registries_and_tags(
     files: &[RawFile],
+    registries: &[String],
     report: &mut ParseReport,
-) -> RegistriesAndTags {
-    let mut item_keys = BTreeSet::new();
-    let mut fluid_keys = BTreeSet::new();
-    let mut item_tags = BTreeMap::new();
-    let mut fluid_tags = BTreeMap::new();
+) -> Vec<RegistryContents> {
+    let mut contents: Vec<RegistryContents> = registries
+        .iter()
+        .map(|_| RegistryContents::default())
+        .collect();
+    let registry_files: Vec<String> =
+        registries.iter().map(|name| registry_file(name)).collect();
+    let tag_folders: Vec<String> = registries.iter().map(|name| tag_folder(name)).collect();
+    let mut found = vec![false; registries.len()];
 
     for file in files {
-        match file.path.as_str() {
-            "registries/item.json" => match parse_registry_keys(&file.bytes) {
-                Ok(keys) => item_keys = keys,
-                Err(message) => report.fail(About::file(&file.path), message),
-            },
-            "registries/fluid.json" => match parse_registry_keys(&file.bytes) {
-                Ok(keys) => fluid_keys = keys,
-                Err(message) => report.fail(About::file(&file.path), message),
-            },
-            path => {
-                if let Some((tag_id, is_fluid)) = tag_id_from_path(path) {
-                    match parse_tag_members(&file.bytes) {
-                        Ok(members) => {
-                            let tags = if is_fluid {
-                                &mut fluid_tags
-                            } else {
-                                &mut item_tags
-                            };
-                            let _: Option<Vec<String>> = tags.insert(tag_id, members);
-                        }
-                        Err(message) => report.fail(About::file(&file.path), message),
-                    }
+        let path = file.path.as_str();
+        let mut is_registry_file = false;
+        for ((registry_path, registry), seen) in
+            registry_files.iter().zip(&mut contents).zip(&mut found)
+        {
+            if path == registry_path {
+                is_registry_file = true;
+                *seen = true;
+                match parse_registry_keys(&file.bytes) {
+                    Ok(keys) => registry.keys = keys,
+                    Err(message) => report.fail(About::file(path), message),
                 }
             }
         }
-    }
+        if is_registry_file {
+            continue;
+        }
 
-    let mut raw_tags = fluid_tags;
-    let mut fluid_only: BTreeSet<String> = raw_tags.keys().cloned().collect();
-    for (tag_id, members) in item_tags {
-        let _: bool = fluid_only.remove(&tag_id);
-        if raw_tags.insert(tag_id.clone(), members).is_some() {
-            report.fail(
-                About::tag(&tag_id),
-                "defined as both an item and a fluid tag, only the item tag will be kept",
-            );
+        let longest = tag_folders
+            .iter()
+            .enumerate()
+            .filter(|(_, folder)| path.starts_with(folder.as_str()))
+            .max_by_key(|(_, folder)| folder.len());
+        let Some((position, folder)) = longest else {
+            continue;
+        };
+        let Some(tag_id) = tag_id_from_path(path, folder) else {
+            continue;
+        };
+        match parse_tag_members(&file.bytes) {
+            Ok(members) => {
+                if let Some(registry) = contents.get_mut(position) {
+                    let _: Option<Vec<String>> = registry.raw_tags.insert(tag_id, members);
+                }
+            }
+            Err(message) => report.fail(About::file(path), message),
         }
     }
 
-    RegistriesAndTags {
-        item_keys,
-        fluid_keys,
-        raw_tags,
-        fluid_only_tags: fluid_only,
+    for ((name, registry_path), seen) in registries.iter().zip(&registry_files).zip(found) {
+        if !seen {
+            report.fail(
+                About::file(registry_path),
+                format!("no such file, but parsing.toml uses the registry {name}"),
+            );
+        }
     }
+    contents
 }
 
 /// Parses a registry file (`{"id": "<java class>", ...}`), keeping only the ids.
@@ -109,21 +129,14 @@ pub(super) fn parse_tag_members(bytes: &[u8]) -> Result<Vec<String>, String> {
     }
 }
 
-/// Maps a raw file path under `tags/minecraft/item/` or `tags/minecraft/fluid/` to the tag id
-/// it defines, and whether it's a fluid tag.
+/// Maps the path of a tag file in `folder` (see [`tag_folder`]) to the tag id it defines.
 ///
-/// For instance, maps `tags/minecraft/item/forge/dusts.json` to `("forge:dusts", false)`, and
-/// `tags/minecraft/fluid/forge/oxygen.json` to `("forge:oxygen", true)`.
-pub(super) fn tag_id_from_path(path: &str) -> Option<(String, bool)> {
-    let (rest, is_fluid) = path
-        .strip_prefix("tags/minecraft/item/")
-        .map(|rest| (rest, false))
-        .or_else(|| {
-            path.strip_prefix("tags/minecraft/fluid/")
-                .map(|rest| (rest, true))
-        })?;
-    let (namespace, name) = rest.strip_suffix(".json")?.split_once('/')?;
-    Some((format!("{namespace}:{name}"), is_fluid))
+/// For instance, maps `tags/minecraft/item/forge/dusts.json` in `tags/minecraft/item/` to
+/// `forge:dusts`.
+pub(super) fn tag_id_from_path(path: &str, folder: &str) -> Option<String> {
+    let rest = path.strip_prefix(folder)?.strip_suffix(".json")?;
+    let (namespace, name) = rest.split_once('/')?;
+    Some(format!("{namespace}:{name}"))
 }
 
 /// Resolves a tag to its recursively-expanded members, as plain ids (not yet interned).
@@ -143,8 +156,8 @@ pub(super) fn tag_id_from_path(path: &str) -> Option<(String, bool)> {
 /// - `snake_case` is preferred.
 fn resolve_tag(
     id: &str,
-    raw: &BTreeMap<String, Vec<String>>,
-    registered: &BTreeSet<&str>,
+    registry: &str,
+    contents: &RegistryContents,
     resolved: &mut BTreeMap<String, BTreeSet<String>>,
     visiting: &mut BTreeSet<String>,
     report: &mut ParseReport,
@@ -153,12 +166,12 @@ fn resolve_tag(
         return cached.clone();
     }
     if !visiting.insert(id.to_owned()) {
-        report.fail(About::tag(id), "cyclic tag reference");
+        report.fail(About::tag(registry, id), "cyclic tag reference");
         return BTreeSet::new();
     }
 
     let mut members = BTreeSet::new();
-    match raw.get(id) {
+    match contents.raw_tags.get(id) {
         Some(raw_members) => {
             for entry in raw_members {
                 let (core, optional) = entry
@@ -166,19 +179,19 @@ fn resolve_tag(
                     .map_or((entry.as_str(), false), |stripped| (stripped, true));
 
                 if let Some(nested) = core.strip_prefix('#') {
-                    if !optional || raw.contains_key(nested) {
+                    if !optional || contents.raw_tags.contains_key(nested) {
                         members.extend(resolve_tag(
-                            nested, raw, registered, resolved, visiting, report,
+                            nested, registry, contents, resolved, visiting, report,
                         ));
                     }
-                } else if !optional || registered.contains(core) {
+                } else if !optional || contents.keys.contains(core) {
                     let _: bool = members.insert(core.to_owned());
                 } else {
                     // Absent, but marked optional, so silently skip.
                 }
             }
         }
-        None => report.fail(About::tag(id), "referenced tag has no tag file"),
+        None => report.fail(About::tag(registry, id), "referenced tag has no tag file"),
     }
 
     let _: bool = visiting.remove(id);
@@ -186,53 +199,58 @@ fn resolve_tag(
     members
 }
 
-/// Resolves every tag file found in the export to its members, interning each provisionally
-/// (see [`ItemInterner`]).
+/// Resolves every tag file found in the export to its members, within the tag's own registry,
+/// interning each provisionally (see [`ItemInterner`]).
+///
+/// `contents` is every registry's, in the order of `registries` (their full names).
 ///
 /// Interning tag members here immediately instead of keeping them as plain ids that a recipe
 /// would have to intern itself on every reference, is good for performance.
 ///
-/// A required (non-`?`) tag member that isn't a known registered item or fluid is reported in
+/// A required (non-`?`) tag member that isn't registered in the tag's registry is reported in
 /// `report` and dropped from the result.
 ///
 /// Tags resolved regardless of whether any recipe currently references it. Unused tags really
 /// aren't our business.
 pub(super) fn resolve_all_tags(
-    raw_tags: &BTreeMap<String, Vec<String>>,
-    registered: &BTreeSet<&str>,
+    contents: &[RegistryContents],
+    registries: &[String],
     interner: &RefCell<ItemInterner>,
     report: &mut ParseReport,
-) -> (Vec<String>, Vec<BTreeSet<ItemIndex>>) {
-    let mut resolved = BTreeMap::new();
-    let mut tags = Vec::with_capacity(raw_tags.len());
-    let mut tag_members = Vec::with_capacity(raw_tags.len());
+) -> (Vec<Tag>, Vec<BTreeSet<ItemIndex>>) {
+    let mut tags = Vec::new();
+    let mut tag_members = Vec::new();
 
-    for tag_id in raw_tags.keys() {
-        let mut visiting = BTreeSet::new();
-        let string_members = resolve_tag(
-            tag_id,
-            raw_tags,
-            registered,
-            &mut resolved,
-            &mut visiting,
-            report,
-        );
-        let members: BTreeSet<ItemIndex> = string_members
-            .into_iter()
-            .filter_map(|key| {
-                if registered.contains(key.as_str()) {
-                    Some(interner.borrow_mut().intern(&key))
-                } else {
-                    report.fail(
-                        About::tag(tag_id),
-                        format!("tag member {key:?} is not a known item"),
-                    );
-                    None
-                }
-            })
-            .collect();
-        tags.push(tag_id.clone());
-        tag_members.push(members);
+    let indices = (0_u32..).map(RegistryIndex::new);
+    for ((registry, name), registry_contents) in indices.zip(registries).zip(contents) {
+        let mut resolved = BTreeMap::new();
+        for tag_id in registry_contents.raw_tags.keys() {
+            let mut visiting = BTreeSet::new();
+            let string_members = resolve_tag(
+                tag_id,
+                name,
+                registry_contents,
+                &mut resolved,
+                &mut visiting,
+                report,
+            );
+            let members: BTreeSet<ItemIndex> = string_members
+                .into_iter()
+                .filter_map(|key| {
+                    if registry_contents.keys.contains(&key) {
+                        Some(interner.borrow_mut().intern(registry, &key))
+                    } else {
+                        report.fail(
+                            About::tag(name, tag_id),
+                            format!("tag member {key:?} isn't registered"),
+                        );
+                        None
+                    }
+                })
+                .collect();
+            tags.push(Tag::new(tag_id.clone(), registry));
+            tag_members.push(members);
+        }
     }
 
     (tags, tag_members)
@@ -244,32 +262,68 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        parse_tag_members, read_registries_and_tags, resolve_all_tags, tag_id_from_path,
+        parse_tag_members, read_registries_and_tags, registry_file, resolve_all_tags,
+        tag_folder, tag_id_from_path,
     };
-    use crate::ingest::{About, ItemInterner, ParseReport, RawFile};
+    use crate::ingest::{About, ItemInterner, ParseReport, RawFile, RegistryContents};
+    use crate::model::{RegistryIndex, Tag};
+
+    fn file(path: &str, bytes: &[u8]) -> RawFile {
+        RawFile {
+            path: path.to_owned(),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// The registries the next tests resolve tags in.
+    fn item_registry() -> Vec<String> {
+        vec!["minecraft:item".to_owned()]
+    }
+
+    /// The only registry, `minecraft:item`, with `raw_tags` and nothing registered.
+    fn unregistered(raw_tags: BTreeMap<String, Vec<String>>) -> Vec<RegistryContents> {
+        vec![RegistryContents {
+            keys: BTreeSet::new(),
+            raw_tags,
+        }]
+    }
 
     #[test]
-    fn tag_id_from_path_accepts_both_item_and_fluid_tags() {
+    fn a_registry_file_leaves_the_namespace_out_and_its_tag_folder_keeps_it() {
+        assert_eq!(registry_file("minecraft:fluid"), "registries/fluid.json");
+        assert_eq!(registry_file("mekanism:gas"), "registries/gas.json");
+        assert_eq!(tag_folder("minecraft:fluid"), "tags/minecraft/fluid/");
+        assert_eq!(tag_folder("mekanism:gas"), "tags/mekanism/gas/");
+    }
+
+    #[test]
+    fn tag_id_from_path_reads_the_id_after_the_folder() {
         assert_eq!(
-            tag_id_from_path("tags/minecraft/item/forge/dusts.json"),
-            Some(("forge:dusts".to_owned(), false))
+            tag_id_from_path(
+                "tags/minecraft/item/forge/dusts.json",
+                "tags/minecraft/item/"
+            ),
+            Some("forge:dusts".to_owned())
         );
         assert_eq!(
-            tag_id_from_path("tags/minecraft/fluid/forge/oxygen.json"),
-            Some(("forge:oxygen".to_owned(), true))
+            tag_id_from_path(
+                "tags/mekanism/gas/mekanism/water_vapor.json",
+                "tags/mekanism/gas/"
+            ),
+            Some("mekanism:water_vapor".to_owned())
         );
-        assert_eq!(tag_id_from_path("recipes/minecraft/stick.json"), None);
+        assert_eq!(
+            tag_id_from_path("recipes/minecraft/stick.json", "tags/minecraft/item/"),
+            None
+        );
     }
 
     /// Monifactory's `forge:silicon` is both, with different members.
     #[test]
-    fn an_item_tag_wins_over_a_fluid_tag_of_the_same_name_and_is_reported() {
-        let file = |path: &str, bytes: &[u8]| RawFile {
-            path: path.to_owned(),
-            bytes: bytes.to_vec(),
-        };
-        // The fluid tag comes last, so the order of the files doesn't decide.
+    fn an_item_tag_and_a_fluid_tag_of_the_same_name_stay_apart() {
         let files = [
+            file("registries/item.json", br#"{"ae2:silicon": "c"}"#),
+            file("registries/fluid.json", br#"{"gtceu:silicon": "c"}"#),
             file(
                 "tags/minecraft/item/forge/silicon.json",
                 br#"["ae2:silicon"]"#,
@@ -278,26 +332,72 @@ mod tests {
                 "tags/minecraft/fluid/forge/silicon.json",
                 br#"["gtceu:silicon"]"#,
             ),
+        ];
+        let registries = vec!["minecraft:fluid".to_owned(), "minecraft:item".to_owned()];
+        let mut report = ParseReport::default();
+
+        let contents = read_registries_and_tags(&files, &registries, &mut report);
+
+        let raw_tags: Vec<&BTreeMap<String, Vec<String>>> =
+            contents.iter().map(|registry| &registry.raw_tags).collect();
+        assert_eq!(
+            raw_tags,
+            [
+                &BTreeMap::from([(
+                    "forge:silicon".to_owned(),
+                    vec!["gtceu:silicon".to_owned()]
+                )]),
+                &BTreeMap::from([(
+                    "forge:silicon".to_owned(),
+                    vec!["ae2:silicon".to_owned()]
+                )]),
+            ]
+        );
+        assert!(
+            report.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
+    fn a_modded_registry_reads_its_file_and_tags() {
+        let files = [
+            file("registries/gas.json", br#"{"mekanism:water_vapor": "c"}"#),
             file(
-                "tags/minecraft/fluid/forge/water.json",
-                br#"["minecraft:water"]"#,
+                "tags/mekanism/gas/mekanism/water_vapor.json",
+                br#"["mekanism:water_vapor"]"#,
             ),
+            // Another registry's tag of the same name.
+            file("tags/minecraft/item/mekanism/water_vapor.json", b"[]"),
         ];
         let mut report = ParseReport::default();
 
-        let read = read_registries_and_tags(&files, &mut report);
+        let contents =
+            read_registries_and_tags(&files, &["mekanism:gas".to_owned()], &mut report);
 
+        let gas = contents.first().expect("one registry");
         assert_eq!(
-            read.raw_tags,
-            BTreeMap::from([
-                ("forge:silicon".to_owned(), vec!["ae2:silicon".to_owned()]),
-                ("forge:water".to_owned(), vec!["minecraft:water".to_owned()]),
-            ])
+            gas.keys,
+            BTreeSet::from(["mekanism:water_vapor".to_owned()])
         );
         assert_eq!(
-            read.fluid_only_tags,
-            BTreeSet::from(["forge:water".to_owned()])
+            gas.raw_tags,
+            BTreeMap::from([(
+                "mekanism:water_vapor".to_owned(),
+                vec!["mekanism:water_vapor".to_owned()]
+            )])
         );
+        assert!(report.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn a_registry_without_a_file_is_reported() {
+        let mut report = ParseReport::default();
+
+        let _contents =
+            read_registries_and_tags(&[], &["mekanism:gas".to_owned()], &mut report);
+
         let diagnostics: Vec<(&About, &str)> = report
             .diagnostics
             .iter()
@@ -306,24 +406,65 @@ mod tests {
         assert_eq!(
             diagnostics,
             [(
-                &About::tag("forge:silicon"),
-                "defined as both an item and a fluid tag, only the item tag will be kept"
+                &About::file("registries/gas.json"),
+                "no such file, but parsing.toml uses the registry mekanism:gas"
             )]
         );
     }
 
     #[test]
-    fn an_absent_optional_plain_member_is_skipped_without_a_diagnostic() {
-        let raw_tags =
-            BTreeMap::from([("forge:milk".to_owned(), vec!["minecraft:milk?".to_owned()])]);
-        let registered: BTreeSet<&str> = BTreeSet::new();
-        let interner = RefCell::new(ItemInterner::default());
+    fn a_tag_member_is_interned_in_the_tags_registry() {
+        let registries = vec!["minecraft:fluid".to_owned(), "minecraft:item".to_owned()];
+        let contents = vec![
+            RegistryContents {
+                keys: BTreeSet::from(["gtceu:silicon".to_owned()]),
+                raw_tags: BTreeMap::from([(
+                    "forge:silicon".to_owned(),
+                    vec!["gtceu:silicon".to_owned()],
+                )]),
+            },
+            RegistryContents {
+                keys: BTreeSet::from(["gtceu:silicon".to_owned()]),
+                raw_tags: BTreeMap::new(),
+            },
+        ];
+        let interner = RefCell::new(ItemInterner::new(2));
         let mut report = ParseReport::default();
 
         let (tags, tag_members) =
-            resolve_all_tags(&raw_tags, &registered, &interner, &mut report);
+            resolve_all_tags(&contents, &registries, &interner, &mut report);
 
-        assert_eq!(tags, vec!["forge:milk".to_owned()]);
+        let tag = tags.first().expect("one tag");
+        let fluid_registry = RegistryIndex::new(0);
+        assert_eq!(
+            (tag.id(), tag.registry()),
+            ("forge:silicon", fluid_registry)
+        );
+        let fluid = interner
+            .borrow_mut()
+            .intern(fluid_registry, "gtceu:silicon");
+        let item = interner
+            .borrow_mut()
+            .intern(RegistryIndex::new(1), "gtceu:silicon");
+        let members = tag_members.first().expect("one tag");
+        assert!(members.contains(&fluid));
+        assert!(!members.contains(&item));
+    }
+
+    #[test]
+    fn an_absent_optional_plain_member_is_skipped_without_a_diagnostic() {
+        let contents = unregistered(BTreeMap::from([(
+            "forge:milk".to_owned(),
+            vec!["minecraft:milk?".to_owned()],
+        )]));
+        let interner = RefCell::new(ItemInterner::new(1));
+        let mut report = ParseReport::default();
+
+        let (tags, tag_members) =
+            resolve_all_tags(&contents, &item_registry(), &interner, &mut report);
+
+        let ids: Vec<&str> = tags.iter().map(Tag::id).collect();
+        assert_eq!(ids, ["forge:milk"]);
         assert!(tag_members.first().expect("one tag").is_empty());
         assert!(
             report.diagnostics.is_empty(),
@@ -334,24 +475,21 @@ mod tests {
 
     #[test]
     fn an_absent_required_plain_member_is_still_reported() {
-        let raw_tags = BTreeMap::from([(
+        let contents = unregistered(BTreeMap::from([(
             "forge:dusts".to_owned(),
             vec!["minecraft:made_up_dust".to_owned()],
-        )]);
-        let registered: BTreeSet<&str> = BTreeSet::new();
-        let interner = RefCell::new(ItemInterner::default());
+        )]));
+        let interner = RefCell::new(ItemInterner::new(1));
         let mut report = ParseReport::default();
 
         let (_tags, tag_members) =
-            resolve_all_tags(&raw_tags, &registered, &interner, &mut report);
+            resolve_all_tags(&contents, &item_registry(), &interner, &mut report);
 
         assert_eq!(report.diagnostics.len(), 1);
         let diagnostic = report.diagnostics.first().expect("one diagnostic");
         assert_eq!(
             diagnostic.about,
-            About::Tag {
-                id: "forge:dusts".to_owned()
-            }
+            About::tag("minecraft:item", "forge:dusts")
         );
         assert!(
             tag_members.first().expect("one tag").is_empty(),
@@ -361,16 +499,15 @@ mod tests {
 
     #[test]
     fn an_absent_optional_nested_tag_is_skipped_without_a_diagnostic() {
-        let raw_tags = BTreeMap::from([(
+        let contents = unregistered(BTreeMap::from([(
             "forge:fuel".to_owned(),
             vec!["#forge:biodiesel?".to_owned()],
-        )]);
-        let registered: BTreeSet<&str> = BTreeSet::new();
-        let interner = RefCell::new(ItemInterner::default());
+        )]));
+        let interner = RefCell::new(ItemInterner::new(1));
         let mut report = ParseReport::default();
 
         let (_tags, tag_members) =
-            resolve_all_tags(&raw_tags, &registered, &interner, &mut report);
+            resolve_all_tags(&contents, &item_registry(), &interner, &mut report);
 
         assert!(tag_members.first().expect("one tag").is_empty());
         assert!(

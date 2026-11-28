@@ -17,30 +17,33 @@ path = "inputs.item"
 count = "content.count"
 chance = { numerator = "chance", denominator = "maxChance", default_denominator = 10000 }
 member = [
-    { item = "content.ingredient.item", id_suffix = { raw = "content.ingredient.nbt" } },
-    { tag = "content.ingredient.tag" },
-    { literal_item = "gtceu:programmed_circuit", id_suffix = { configuration = "content.configuration" } },
+    { item = "content.ingredient.item", id_suffix = { raw = "content.ingredient.nbt" }, registry = "minecraft:item" },
+    { tag = "content.ingredient.tag", registry = "minecraft:item" },
+    { literal_item = "gtceu:programmed_circuit", id_suffix = { configuration = "content.configuration" }, registry = "minecraft:item" },
 ]
 
 [[shape.gtceu-machine.input]]
 path = "inputs.fluid"
 count = "content.amount"
 chance = { numerator = "chance", denominator = "maxChance", default_denominator = 10000 }
-member = [{ item = "content.value[0].fluid" }, { tag = "content.value[0].tag" }]
+member = [
+    { item = "content.value[0].fluid", registry = "minecraft:fluid" },
+    { tag = "content.value[0].tag", registry = "minecraft:fluid" },
+]
 
 [[shape.gtceu-machine.output]]
 path = "outputs.item"
 count = "content.count"
 chance = { numerator = "chance", denominator = "maxChance", default_denominator = 10000 }
 member = [
-    { item = "content.ingredient.item", id_suffix = { raw = "content.ingredient.nbt" } },
+    { item = "content.ingredient.item", id_suffix = { raw = "content.ingredient.nbt" }, registry = "minecraft:item" },
 ]
 
 [[shape.gtceu-machine.output]]
 path = "outputs.fluid"
 count = "content.amount"
 chance = { numerator = "chance", denominator = "maxChance", default_denominator = 10000 }
-member = [{ item = "content.value[0].fluid" }]
+member = [{ item = "content.value[0].fluid", registry = "minecraft:fluid" }]
 
 
 [shape.enderio-flat]
@@ -48,20 +51,23 @@ member = [{ item = "content.value[0].fluid" }]
 [[shape.enderio-flat.input]]
 path = "inputs"
 count = "count"
-member = [{ item = "ingredient.item" }, { tag = "ingredient.tag" }]
+member = [
+    { item = "ingredient.item", registry = "minecraft:item" },
+    { tag = "ingredient.tag", registry = "minecraft:item" },
+]
 
 [[shape.enderio-flat.output]]
 path = "result"
-member = [{ item = "item" }]
+member = [{ item = "item", registry = "minecraft:item" }]
 
 
 [shape.nuclearcraft-flat]
 
 [[shape.nuclearcraft-flat.input]]
 path = "input"
-member = [{ item = "item" }, { tag = "tag" }]
+member = [{ item = "item", registry = "minecraft:item" }, { tag = "tag", registry = "minecraft:item" }]
 
 [[shape.nuclearcraft-flat.output]]
 path = "output"
 count = "count"
-member = [{ item = "item" }, { tag = "tag" }]
+member = [{ item = "item", registry = "minecraft:item" }, { tag = "tag", registry = "minecraft:item" }]
