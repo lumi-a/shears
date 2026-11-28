@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Graph, Item, ItemIndex, ItemKind, Output, Recipe, RecipeIndex, Slot};
+use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RecipeIndex, RegistryIndex, Slot};
 
 /// One `[count] item` term, before its item name is resolved to an index.
 struct RawTerm {
@@ -191,11 +191,18 @@ pub(crate) fn parse(source: &str) -> (Graph, BTreeSet<ItemIndex>) {
 
     let items = ids
         .into_iter()
-        .map(|id| Item::new(id, ItemKind::Item, BTreeSet::new()))
+        .map(|id| Item::new(id, RegistryIndex::new(0), BTreeSet::new()))
         .collect();
 
     (
-        Graph::new(1, items, recipes, Vec::new(), vec!["test".to_owned()]),
+        Graph::new(
+            2,
+            vec!["minecraft:item".to_owned()],
+            items,
+            recipes,
+            Vec::new(),
+            vec!["test".to_owned()],
+        ),
         required,
     )
 }

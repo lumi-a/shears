@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use proptest::prelude::*;
 
 use super::edges::{Cause, EdgeState, EdgeStates, NodeAttrs};
-use crate::model::{Graph, Item, ItemIndex, ItemKind, Output, Recipe, RecipeIndex, Slot};
+use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RecipeIndex, RegistryIndex, Slot};
 
 /// One recipe before item positions are turned into real indices.
 #[derive(Clone, Debug)]
@@ -83,7 +83,7 @@ fn build(
         .map(|position| {
             Item::new(
                 format!("item{position:03}"),
-                ItemKind::Item,
+                RegistryIndex::new(0),
                 BTreeSet::new(),
             )
         })
@@ -116,7 +116,14 @@ fn build(
         })
         .collect();
 
-    let graph = Graph::new(1, items, recipes, Vec::new(), vec!["test".to_owned()]);
+    let graph = Graph::new(
+        2,
+        vec!["minecraft:item".to_owned()],
+        items,
+        recipes,
+        Vec::new(),
+        vec!["test".to_owned()],
+    );
 
     let mut edges = EdgeStates::defaults(&graph);
     let mut choices = edge_state_choices.into_iter();

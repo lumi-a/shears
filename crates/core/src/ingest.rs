@@ -33,7 +33,15 @@ use self::interner::{ItemInterner, remap_index, remap_item_indices, resolve_refe
 use self::recipes::parse_recipes;
 use self::shapes::ShapesError;
 use self::tags::{read_registries_and_tags, resolve_all_tags};
-use crate::model::{Graph, Item, ItemIndex, ItemKind, Output, Recipe, Slot};
+use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
+
+/// The registries every graph has, sorted, so [`FLUID_REGISTRY`] and [`ITEM_REGISTRY`] are
+/// their indices.
+const REGISTRIES: [&str; 2] = ["minecraft:fluid", "minecraft:item"];
+/// Index of `minecraft:fluid` in [`REGISTRIES`].
+const FLUID_REGISTRY: RegistryIndex = RegistryIndex::new(0);
+/// Index of `minecraft:item` in [`REGISTRIES`].
+const ITEM_REGISTRY: RegistryIndex = RegistryIndex::new(1);
 
 /// This crate's reference recipe-shape config, as plain TOML text.
 ///
@@ -121,6 +129,18 @@ impl ParseReport {
     }
 }
 
+/// What `tags::read_registries_and_tags` read.
+struct RegistriesAndTags {
+    /// Every id in `registries/item.json`.
+    item_keys: BTreeSet<String>,
+    /// Every id in `registries/fluid.json`.
+    fluid_keys: BTreeSet<String>,
+    /// Every tag's raw members, not tag-resolved yet.
+    raw_tags: BTreeMap<String, Vec<String>>,
+    /// The ids of the tags only a fluid tag file defines.
+    fluid_only_tags: BTreeSet<String>,
+}
+
 /// A recipe, as read from its JSON, already resolved to provisional ids.
 ///
 /// The type is still a bare string, since the full set of types isn't known until every recipe
@@ -201,7 +221,12 @@ pub fn ingest(
     let shapes = shapes::Shapes::parse(shapes_toml)?;
     let mut report = ParseReport::default();
 
-    let (item_keys, fluid_keys, raw_tags) = read_registries_and_tags(files, &mut report);
+    let RegistriesAndTags {
+        item_keys,
+        fluid_keys,
+        raw_tags,
+        fluid_only_tags,
+    } = read_registries_and_tags(files, &mut report);
     let registered: BTreeSet<&str> = item_keys
         .iter()
         .chain(fluid_keys.iter())
@@ -276,7 +301,28 @@ pub fn ingest(
         &mut report,
     );
 
-    let mut rtypes: Vec<String> = report.recipe_type_counts.keys().cloned().collect();
+    let (recipes, rtypes) = build_recipes(recipe_drafts, &report.recipe_type_counts);
+
+    let registries = REGISTRIES.map(str::to_owned).to_vec();
+    let graph_tags = registry_tags(tags, &fluid_only_tags);
+    Ok((
+        Graph::new(2, registries, items, recipes, graph_tags, rtypes),
+        report,
+    ))
+}
+
+/// Interns every draft's recipe type and turns the drafts into [`Recipe`]s, returning those
+/// and the sorted recipe type names they index into.
+///
+/// # Panics
+///
+/// If a draft's type isn't in `recipe_type_counts`, or there are more than [`u32::MAX`]
+/// recipe types.
+fn build_recipes(
+    recipe_drafts: Vec<(String, RecipeDraft)>,
+    recipe_type_counts: &BTreeMap<String, u32>,
+) -> (Vec<Recipe>, Vec<String>) {
+    let mut rtypes: Vec<String> = recipe_type_counts.keys().cloned().collect();
     rtypes.sort_unstable();
     let rtype_index: BTreeMap<String, u32> = rtypes
         .iter()
@@ -306,8 +352,23 @@ pub fn ingest(
             )
         })
         .collect();
+    (recipes, rtypes)
+}
 
-    Ok((Graph::new(1, items, recipes, tags, rtypes), report))
+/// Each of `tag_ids` as a [`Tag`] of the fluid registry if it's in `fluid_only`, else of the
+/// item registry.
+fn registry_tags(tag_ids: Vec<String>, fluid_only: &BTreeSet<String>) -> Vec<Tag> {
+    tag_ids
+        .into_iter()
+        .map(|id| {
+            let registry = if fluid_only.contains(&id) {
+                FLUID_REGISTRY
+            } else {
+                ITEM_REGISTRY
+            };
+            Tag::new(id, registry)
+        })
+        .collect()
 }
 
 /// Maps a raw file path under `recipes/` to the recipe id it defines.
@@ -394,16 +455,16 @@ fn build_items(
         .map(|(key, item_tags)| {
             let is_item = item_keys.contains(key);
             let is_fluid = fluid_keys.contains(key);
-            let kind = if is_item && is_fluid {
+            let registry = if is_item && is_fluid {
                 report.fail(
                     About::item(key),
                     "registered as both an item and a fluid, only the item will be kept",
                 );
-                ItemKind::Item
+                ITEM_REGISTRY
             } else if is_fluid {
-                ItemKind::Fluid
+                FLUID_REGISTRY
             } else if is_item {
-                ItemKind::Item
+                ITEM_REGISTRY
             } else {
                 if !key.contains('{') {
                     report.fail(
@@ -411,9 +472,9 @@ fn build_items(
                         "referenced by a recipe, but not a registered item or fluid",
                     );
                 }
-                ItemKind::Item
+                ITEM_REGISTRY
             };
-            Item::new(key.clone(), kind, item_tags)
+            Item::new(key.clone(), registry, item_tags)
         })
         .collect()
 }
@@ -566,7 +627,8 @@ mod tests {
         About, DEFAULT_SHAPES_TOML, ParseReport, PlainResolverParts, RawFile, build_items,
         ingest, recipe_id_from_path, recipe_path, resolve_output_id, with_namespace,
     };
-    use crate::model::{ItemIndex, ItemKind};
+    use super::{FLUID_REGISTRY, ITEM_REGISTRY};
+    use crate::model::ItemIndex;
 
     #[test]
     fn recipe_path_is_the_reverse_of_recipe_id_from_path() {
@@ -595,7 +657,7 @@ mod tests {
         );
 
         assert_eq!(items.len(), 1, "the id collapses to one entry");
-        assert_eq!(items.first().expect("one item").kind(), ItemKind::Item);
+        assert_eq!(items.first().expect("one item").registry(), ITEM_REGISTRY);
         assert!(
             report
                 .diagnostics
@@ -626,8 +688,8 @@ mod tests {
 
         assert_eq!(items.len(), 2);
         assert!(report.diagnostics.is_empty());
-        assert_eq!(items.first().expect("two items").kind(), ItemKind::Item);
-        assert_eq!(items.get(1).expect("two items").kind(), ItemKind::Fluid);
+        assert_eq!(items.first().expect("two items").registry(), ITEM_REGISTRY);
+        assert_eq!(items.get(1).expect("two items").registry(), FLUID_REGISTRY);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{About, ItemInterner, ParseReport, RawFile, with_namespace};
+use super::{About, ItemInterner, ParseReport, RawFile, RegistriesAndTags, with_namespace};
 use crate::model::ItemIndex;
 
 /// Reads `registries/item.json`, `registries/fluid.json`, and every item and fluid tag file
@@ -21,11 +21,7 @@ use crate::model::ItemIndex;
 pub(super) fn read_registries_and_tags(
     files: &[RawFile],
     report: &mut ParseReport,
-) -> (
-    BTreeSet<String>,
-    BTreeSet<String>,
-    BTreeMap<String, Vec<String>>,
-) {
+) -> RegistriesAndTags {
     let mut item_keys = BTreeSet::new();
     let mut fluid_keys = BTreeSet::new();
     let mut item_tags = BTreeMap::new();
@@ -60,7 +56,9 @@ pub(super) fn read_registries_and_tags(
     }
 
     let mut raw_tags = fluid_tags;
+    let mut fluid_only: BTreeSet<String> = raw_tags.keys().cloned().collect();
     for (tag_id, members) in item_tags {
+        let _: bool = fluid_only.remove(&tag_id);
         if raw_tags.insert(tag_id.clone(), members).is_some() {
             report.fail(
                 About::tag(&tag_id),
@@ -69,7 +67,12 @@ pub(super) fn read_registries_and_tags(
         }
     }
 
-    (item_keys, fluid_keys, raw_tags)
+    RegistriesAndTags {
+        item_keys,
+        fluid_keys,
+        raw_tags,
+        fluid_only_tags: fluid_only,
+    }
 }
 
 /// Parses a registry file (`{"id": "<java class>", ...}`), keeping only the ids.
@@ -282,14 +285,18 @@ mod tests {
         ];
         let mut report = ParseReport::default();
 
-        let (_, _, raw_tags) = read_registries_and_tags(&files, &mut report);
+        let read = read_registries_and_tags(&files, &mut report);
 
         assert_eq!(
-            raw_tags,
+            read.raw_tags,
             BTreeMap::from([
                 ("forge:silicon".to_owned(), vec!["ae2:silicon".to_owned()]),
                 ("forge:water".to_owned(), vec!["minecraft:water".to_owned()]),
             ])
+        );
+        assert_eq!(
+            read.fluid_only_tags,
+            BTreeSet::from(["forge:water".to_owned()])
         );
         let diagnostics: Vec<(&About, &str)> = report
             .diagnostics

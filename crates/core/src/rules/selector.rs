@@ -4,11 +4,11 @@
 //! - Array = OR
 //! - `not` = negation
 //!
-//! Applying to both items and recipes: `id`, `mod`, `type`.
+//! Applying to both items and recipes: `id`, `mod`.
 //!
-//! Applying to only items: `tag`.
+//! Applying to only items: `registry`, `tag`.
 //!
-//! Applying to only recipes: `has_input`, `has_output`.
+//! Applying to only recipes: `type`, `has_input`, `has_output`.
 //!
 //! `has_input` and `has_output`'s nested selector can also use `is_catalyst` alongside the
 //! item keys above.
@@ -26,12 +26,16 @@
 //! # has_input and has_output take a nested selector, either of which can also
 //! # use is_catalyst.
 //! filter = { has_output = { tag = "forge:dusts/rare_earth" } }
+//!
+//! # Match for an item's registry. `id` alone matches an id in every registry,
+//! # so this is the recipes making mekanism:hydrogen the fluid, not hydrogen the gas.
+//! filter = { has_output = { registry = "minecraft:fluid", id = "mekanism:hydrogen" } }
 //! filter = { type = "gtceu:extruder", has_input = { id = "gtceu:wire_extruder_mold", is_catalyst = true } }
 //! ```
 
 use fancy_regex::Regex;
 
-use crate::model::{Graph, ItemIndex, ItemKind, RecipeIndex};
+use crate::model::{Graph, ItemIndex, RecipeIndex};
 
 /// Which kind of thing a [`Selector`] is being matched against.
 ///
@@ -174,8 +178,10 @@ pub enum Selector {
     /// This can also be done by matching on Id with e.g. `/^minecraft:/`, but this is
     /// more legible.
     Mod(Pattern),
-    /// Matches an item's kind (`"item"`/`"fluid"`) or a recipe's type id.
+    /// Matches a recipe's type id. Recipe-only.
     Type(Pattern),
+    /// Matches the full name of an item's registry, e.g. `minecraft:fluid`. Item-only.
+    Registry(Pattern),
     /// Matches if any of an item's tags matches.
     Tag(Pattern),
     /// Matches if any input slot has a member matching the nested [`Context::Slot`]
@@ -228,8 +234,7 @@ fn parse_table(table: &toml::Table, context: Context) -> Result<Selector, Select
 
 /// Parses one `key = value` entry of a selector table.
 ///
-/// `not`, `id`, `mod` and `type` apply in every [`Context`]. The other keys check theirs
-/// first.
+/// `not`, `id` and `mod` apply in every [`Context`]. The other keys check theirs first.
 fn parse_clause(
     raw_key: &str,
     value: &toml::Value,
@@ -251,9 +256,18 @@ fn parse_clause(
         "mod" => string_value(value, "mod")
             .and_then(Pattern::parse)
             .map(Selector::Mod),
-        "type" => string_value(value, "type")
-            .and_then(Pattern::parse)
-            .map(Selector::Type),
+        "type" => {
+            applies("type", &[Context::Recipe])?;
+            string_value(value, "type")
+                .and_then(Pattern::parse)
+                .map(Selector::Type)
+        }
+        "registry" => {
+            applies("registry", &[Context::Item, Context::Slot])?;
+            string_value(value, "registry")
+                .and_then(Pattern::parse)
+                .map(Selector::Registry)
+        }
         "tag" => {
             applies("tag", &[Context::Item, Context::Slot])?;
             string_value(value, "tag")
@@ -302,21 +316,13 @@ fn namespace_of(id: &str) -> &str {
         .map_or("minecraft", |(namespace, _rest)| namespace)
 }
 
-/// The selector-facing name for an [`ItemKind`].
-const fn item_kind_name(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::Item => "item",
-        ItemKind::Fluid => "fluid",
-    }
-}
-
 /// Whether `item` matches `selector`.
 ///
 /// # Panics
 ///
 /// If `item` is out of bounds for `graph`. [`parse`] never constructs a recipe-only key
-/// (`has_input`/`has_output`) or `is_catalyst` for [`Context::Item`], so those arms should be
-/// unreachable by construction.
+/// (`type`/`has_input`/`has_output`) or `is_catalyst` for [`Context::Item`], so those arms
+/// should be unreachable by construction.
 #[inline]
 #[must_use]
 #[expect(
@@ -335,14 +341,17 @@ pub fn matches_item(selector: &Selector, graph: &Graph, item: ItemIndex) -> bool
         Selector::Not(inner) => !matches_item(inner, graph, item),
         Selector::Id(pattern) => pattern.matches(subject.id()),
         Selector::Mod(pattern) => pattern.matches(namespace_of(subject.id())),
-        Selector::Type(pattern) => pattern.matches(item_kind_name(subject.kind())),
+        Selector::Registry(pattern) => pattern.matches(graph.registry(subject.registry())),
         Selector::Tag(pattern) => subject.tags().iter().any(|&tag| {
             usize::try_from(tag)
                 .ok()
                 .and_then(|position| graph.tags().get(position))
-                .is_some_and(|name| pattern.matches(name))
+                .is_some_and(|found| pattern.matches(found.id()))
         }),
-        Selector::Input(_) | Selector::Output(_) | Selector::IsCatalyst(_) => {
+        Selector::Type(_)
+        | Selector::Input(_)
+        | Selector::Output(_)
+        | Selector::IsCatalyst(_) => {
             unreachable!("parse() only builds these for Context::Recipe or Context::Slot")
         }
     }
@@ -353,8 +362,8 @@ pub fn matches_item(selector: &Selector, graph: &Graph, item: ItemIndex) -> bool
 /// # Panics
 ///
 /// If `recipe` is out of bounds for `graph`, or `recipe`'s type index is out of bounds for
-/// `graph.recipe_types()`. [`parse`] never constructs the item-only `tag` key or `is_catalyst`
-/// for [`Context::Recipe`], so those arms are unreachable by construction.
+/// `graph.recipe_types()`. [`parse`] never constructs the item-only `registry` and `tag` keys
+/// or `is_catalyst` for [`Context::Recipe`], so those arms are unreachable by construction.
 #[inline]
 #[must_use]
 #[expect(
@@ -381,8 +390,8 @@ pub fn matches_recipe(selector: &Selector, graph: &Graph, recipe: RecipeIndex) -
                 .expect("recipe type index in bounds for this graph");
             pattern.matches(name)
         }
-        Selector::Tag(_) => {
-            unreachable!("parse() only builds Tag for Context::Item or Context::Slot")
+        Selector::Registry(_) | Selector::Tag(_) => {
+            unreachable!("parse() only builds these for Context::Item or Context::Slot")
         }
         Selector::Input(inner) => subject.inputs().iter().any(|slot| {
             slot.members()
@@ -405,7 +414,7 @@ pub fn matches_recipe(selector: &Selector, graph: &Graph, recipe: RecipeIndex) -
 /// # Panics
 ///
 /// If `member` is out of bounds for `graph`. [`parse`] never constructs the recipe-only keys
-/// (`has_input`/`has_output`) for [`Context::Slot`], so those arms are unreachable by
+/// (`type`/`has_input`/`has_output`) for [`Context::Slot`], so those arms are unreachable by
 /// construction.
 #[inline]
 #[must_use]
@@ -428,10 +437,10 @@ fn matches_slot_member(
             .any(|clause| matches_slot_member(clause, graph, chance, member)),
         Selector::Not(inner) => !matches_slot_member(inner, graph, chance, member),
         Selector::IsCatalyst(expected) => is_catalyst(chance) == *expected,
-        Selector::Id(_) | Selector::Mod(_) | Selector::Type(_) | Selector::Tag(_) => {
+        Selector::Id(_) | Selector::Mod(_) | Selector::Registry(_) | Selector::Tag(_) => {
             matches_item(selector, graph, member)
         }
-        Selector::Input(_) | Selector::Output(_) => {
+        Selector::Type(_) | Selector::Input(_) | Selector::Output(_) => {
             unreachable!("parse() only builds these for Context::Recipe")
         }
     }
@@ -448,7 +457,7 @@ mod tests {
 
     use super::{Context, Selector, SelectorError, matches_item, matches_recipe, parse};
     use crate::graph_dsl::{item, parse as parse_graph, recipe};
-    use crate::model::{Graph, Item, ItemIndex, ItemKind, Output, Recipe, Slot};
+    use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
 
     fn selector(toml: &str, context: Context) -> Selector {
         let value: toml::Value = toml::from_str(toml).expect("valid test TOML");
@@ -616,15 +625,24 @@ mod tests {
     fn extruder_graph() -> Graph {
         // Items sorted by id: gtceu:iron_rod=0, gtceu:rod_extruder_mold=1, iron_ingot=2.
         Graph::new(
-            1,
+            2,
+            vec!["minecraft:item".to_owned()],
             vec![
-                Item::new("gtceu:iron_rod".to_owned(), ItemKind::Item, BTreeSet::new()),
                 Item::new(
-                    "gtceu:rod_extruder_mold".to_owned(),
-                    ItemKind::Item,
+                    "gtceu:iron_rod".to_owned(),
+                    RegistryIndex::new(0),
                     BTreeSet::new(),
                 ),
-                Item::new("iron_ingot".to_owned(), ItemKind::Item, BTreeSet::from([0])),
+                Item::new(
+                    "gtceu:rod_extruder_mold".to_owned(),
+                    RegistryIndex::new(0),
+                    BTreeSet::new(),
+                ),
+                Item::new(
+                    "iron_ingot".to_owned(),
+                    RegistryIndex::new(0),
+                    BTreeSet::from([0]),
+                ),
             ],
             vec![Recipe::new(
                 "gtceu:extruder/extrude_iron_to_rod".to_owned(),
@@ -637,7 +655,10 @@ mod tests {
                 None,
                 None,
             )],
-            vec!["forge:ingots/iron".to_owned()],
+            vec![Tag::new(
+                "forge:ingots/iron".to_owned(),
+                RegistryIndex::new(0),
+            )],
             vec!["gtceu:extruder".to_owned()],
         )
     }
@@ -690,22 +711,87 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn type_matches_item_kind_for_items() {
-        let graph = Graph::new(
-            1,
+    /// Mekanism's hydrogen, which is both a fluid and a gas.
+    fn hydrogen_graph() -> Graph {
+        Graph::new(
+            2,
+            vec!["mekanism:gas".to_owned(), "minecraft:fluid".to_owned()],
             vec![
-                Item::new("dirt".to_owned(), ItemKind::Item, BTreeSet::new()),
-                Item::new("water".to_owned(), ItemKind::Fluid, BTreeSet::new()),
+                Item::new(
+                    "mekanism:hydrogen".to_owned(),
+                    RegistryIndex::new(0),
+                    BTreeSet::new(),
+                ),
+                Item::new(
+                    "mekanism:hydrogen".to_owned(),
+                    RegistryIndex::new(1),
+                    BTreeSet::new(),
+                ),
             ],
             Vec::new(),
             Vec::new(),
             Vec::new(),
-        );
-        let select = selector(r#"filter = { type = "fluid" }"#, Context::Item);
+        )
+    }
 
-        assert!(matches_item(&select, &graph, item(&graph, "water")));
-        assert!(!matches_item(&select, &graph, item(&graph, "dirt")));
+    #[test]
+    fn registry_matches_the_full_name_of_an_items_registry() {
+        let graph = hydrogen_graph();
+        let fluid = selector(
+            r#"filter = { registry = "minecraft:fluid" }"#,
+            Context::Item,
+        );
+        let regex = selector(r#"filter = { registry = "/^mekanism:/" }"#, Context::Item);
+
+        assert!(!matches_item(&fluid, &graph, ItemIndex::new(0)));
+        assert!(matches_item(&fluid, &graph, ItemIndex::new(1)));
+        assert!(matches_item(&regex, &graph, ItemIndex::new(0)));
+        assert!(!matches_item(&regex, &graph, ItemIndex::new(1)));
+    }
+
+    #[test]
+    fn id_alone_matches_that_id_in_every_registry() {
+        let graph = hydrogen_graph();
+        let select = selector(r#"filter = { id = "mekanism:hydrogen" }"#, Context::Item);
+
+        assert!(matches_item(&select, &graph, ItemIndex::new(0)));
+        assert!(matches_item(&select, &graph, ItemIndex::new(1)));
+    }
+
+    #[test]
+    fn type_on_an_item_selector_is_an_error() {
+        let value: toml::Value =
+            toml::from_str(r#"filter = { type = "fluid" }"#).expect("valid test TOML");
+        let wrapped = value.get("filter").expect("has filter").clone();
+
+        let error = parse(&wrapped, Context::Item)
+            .expect_err("type doesn't apply to an item selector");
+
+        assert!(matches!(
+            error,
+            SelectorError::WrongContext {
+                key: "type",
+                context: Context::Item,
+            }
+        ));
+    }
+
+    #[test]
+    fn registry_on_a_recipe_selector_is_an_error() {
+        let value: toml::Value = toml::from_str(r#"filter = { registry = "minecraft:item" }"#)
+            .expect("valid test TOML");
+        let wrapped = value.get("filter").expect("has filter").clone();
+
+        let error = parse(&wrapped, Context::Recipe)
+            .expect_err("registry doesn't apply to a recipe selector");
+
+        assert!(matches!(
+            error,
+            SelectorError::WrongContext {
+                key: "registry",
+                context: Context::Recipe,
+            }
+        ));
     }
 
     #[test]

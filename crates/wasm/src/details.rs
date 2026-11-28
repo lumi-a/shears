@@ -7,7 +7,7 @@ use shears_core::analysis::edges::EdgeState;
 use shears_core::analysis::explain::cause_text;
 use shears_core::analysis::transitively_required::Why;
 use shears_core::ingest;
-use shears_core::model::{Graph, ItemIndex, ItemKind};
+use shears_core::model::{Graph, ItemIndex};
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -223,11 +223,14 @@ impl Session {
         let data = self.graph.item(item);
         let detail = ItemDetail {
             id: data.id().to_owned(),
-            fluid: data.kind() == ItemKind::Fluid,
+            fluid: self.graph.registry(data.registry()) == "minecraft:fluid",
             tags: data
                 .tags()
                 .iter()
-                .filter_map(|&tag| self.graph.tags().get(usize::try_from(tag).ok()?).cloned())
+                .filter_map(|&tag| {
+                    let found = self.graph.tags().get(usize::try_from(tag).ok()?)?;
+                    Some(found.id().to_owned())
+                })
                 .collect(),
             required: self.analyzed.as_ref().and_then(|analyzed| {
                 analyzed
@@ -288,7 +291,10 @@ impl Session {
                 .inputs()
                 .iter()
                 .map(|slot| InputDetail {
-                    tag: slot.tag().and_then(|tag| name_of(tag, self.graph.tags())),
+                    tag: slot.tag().and_then(|tag| {
+                        let found = self.graph.tags().get(usize::try_from(tag).ok()?)?;
+                        Some(found.id().to_owned())
+                    }),
                     count: slot.count(),
                     chance: slot.chance(),
                     members: linker.list(slot.members().iter().copied(), Linker::link),

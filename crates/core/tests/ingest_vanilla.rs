@@ -131,10 +131,12 @@ mod tests {
                     .is_some_and(|id| id == "minecraft:acacia_planks")
             })
             .expect("minecraft:acacia_planks should be a known item");
-        assert_eq!(
-            acacia_planks.get("kind").and_then(|v| v.as_str()),
-            Some("Item")
-        );
+        let registry = acacia_planks
+            .get("registry")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| graph.registries().get(index));
+        assert_eq!(registry.map(String::as_str), Some("minecraft:item"));
 
         let smelting_recipe = recipes
             .iter()

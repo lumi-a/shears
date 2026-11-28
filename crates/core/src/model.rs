@@ -8,6 +8,10 @@
 //! - An **index**, as in `ItemIndex` or `RecipeIndex`, is this crate's own `u32` position into
 //!   `Graph::items` or `Graph::recipes`. It has no Minecraft meaning and is only ever valid
 //!   for the one `Graph` it came from.
+//! - A **registry** is one of Minecraft's (or a mod's) registries an item lives in, e.g.
+//!   `minecraft:item`, `minecraft:fluid` or `mekanism:gas`. An item is its registry and its id
+//!   together, so `mekanism:hydrogen` the fluid and `mekanism:hydrogen` the gas are two
+//!   distinct items.
 
 use std::collections::BTreeSet;
 
@@ -71,30 +75,48 @@ impl RecipeIndex {
     }
 }
 
-/// What kind of stack an [`Item`] is.
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum ItemKind {
-    /// A regular item stack.
-    Item,
-    /// A fluid, in millibuckets.
-    Fluid,
+/// Index into `Graph::registries`.
+///
+/// Only meaningful for the specific [`Graph`] that produced it.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+pub struct RegistryIndex(u32);
+
+impl RegistryIndex {
+    /// Constructs the index for the registry at this position in [`Graph::registries`].
+    ///
+    /// The caller is responsible for the index being tied to the correct [`Graph`].
+    pub(crate) const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    /// This index's position as `usize`.
+    ///
+    /// # Panics
+    ///
+    /// Never panics on the 32- and 64-bit targets this crate supports.
+    /// `u32` always fits in `usize` there.
+    #[inline]
+    #[must_use]
+    pub fn index(self) -> usize {
+        usize::try_from(self.0).expect("u32 always fits in usize on supported targets")
+    }
 }
 
-/// An item or fluid.
+/// An entry of some registry, e.g. an item or a fluid.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Item {
     /// The full id, e.g. `minecraft:iron_ingot`.
     id: String,
-    /// Whether this is an item or fluid.
-    kind: ItemKind,
-    /// Indices into [`Graph::tags`] for every tag of this [`Item`].
+    /// The registry this is in.
+    registry: RegistryIndex,
+    /// Indices into [`Graph::tags`] for every tag of this [`Item`], all of its own registry.
     tags: BTreeSet<u32>,
 }
 
 impl Item {
-    /// Constructs an item or fluid.
-    pub(crate) const fn new(id: String, kind: ItemKind, tags: BTreeSet<u32>) -> Self {
-        Self { id, kind, tags }
+    /// Constructs an entry of the registry at `registry` in [`Graph::registries`].
+    pub(crate) const fn new(id: String, registry: RegistryIndex, tags: BTreeSet<u32>) -> Self {
+        Self { id, registry, tags }
     }
 
     /// The full id, e.g. `minecraft:iron_ingot`.
@@ -104,18 +126,50 @@ impl Item {
         &self.id
     }
 
-    /// Whether this is an item or fluid.
+    /// The registry this is in. See [`Graph::registry`] for its name.
     #[inline]
     #[must_use]
-    pub const fn kind(&self) -> ItemKind {
-        self.kind
+    pub const fn registry(&self) -> RegistryIndex {
+        self.registry
     }
 
-    /// Indices into [`Graph::tags`] for every tag of this [`Item`].
+    /// Indices into [`Graph::tags`] for every tag of this [`Item`], all of its own registry.
     #[inline]
     #[must_use]
     pub const fn tags(&self) -> &BTreeSet<u32> {
         &self.tags
+    }
+}
+
+/// A tag of one registry, e.g. the item tag `forge:ingots/iron`.
+///
+/// Two registries can each have a tag of the same id, which are then two tags.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Tag {
+    /// The full id, e.g. `forge:ingots/iron`.
+    id: String,
+    /// The registry whose entries this tags.
+    registry: RegistryIndex,
+}
+
+impl Tag {
+    /// Constructs a tag of the registry at `registry` in [`Graph::registries`].
+    pub(crate) const fn new(id: String, registry: RegistryIndex) -> Self {
+        Self { id, registry }
+    }
+
+    /// The full id, e.g. `forge:ingots/iron`.
+    #[inline]
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The registry whose entries this tags. See [`Graph::registry`] for its name.
+    #[inline]
+    #[must_use]
+    pub const fn registry(&self) -> RegistryIndex {
+        self.registry
     }
 }
 
@@ -309,19 +363,23 @@ impl Recipe {
 
 /// The bipartite graph of items and recipes.
 ///
-/// Items and recipes are sorted by key to keep serialized output    deterministic.
+/// Items and recipes are sorted by key to keep serialized output deterministic.
 ///
 /// Returned by ingest and used by analysis.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Graph {
-    /// Schema version of this file, for sake of forward compatibility.
+    /// Schema version of this file, for forward compatibility.
     schema: u32,
-    /// Items and fluids, sorted by [`Item::id`].
+    /// Every registry's full name. Sorted. These are indexed by [`Item::registry`] and
+    /// [`Tag::registry`].
+    registries: Vec<String>,
+    /// All registries' entries together, first sorted by [`Item::id`], then by their
+    /// registry's name.
     items: Vec<Item>,
     /// Recipes, sorted by [`Recipe::id`].
     recipes: Vec<Recipe>,
-    /// Interned tag names. These are indexed by [`Item::tags`] and [`Slot::tag`].
-    tags: Vec<String>,
+    /// Interned tags. These are indexed by [`Item::tags`] and [`Slot::tag`].
+    tags: Vec<Tag>,
     /// Interned recipe type names. These are indexed by [`Recipe::rtype`].
     recipe_types: Vec<String>,
 }
@@ -329,18 +387,20 @@ pub struct Graph {
 impl Graph {
     /// Assembles a graph from already-sorted, already-interned parts.
     ///
-    /// The caller is responsible for `items` and `recipes` being sorted by id, and for
-    /// every index referenced from within them being valid for the `tags` and
-    /// `recipe_types`.
+    /// The caller is responsible for `registries` being sorted, `items` being sorted by id
+    /// and then registry, `recipes` being sorted by id, and for every index referenced from
+    /// within them being valid for the `registries`, `tags` and `recipe_types`.
     pub(crate) const fn new(
         schema: u32,
+        registries: Vec<String>,
         items: Vec<Item>,
         recipes: Vec<Recipe>,
-        tags: Vec<String>,
+        tags: Vec<Tag>,
         recipe_types: Vec<String>,
     ) -> Self {
         Self {
             schema,
+            registries,
             items,
             recipes,
             tags,
@@ -355,7 +415,28 @@ impl Graph {
         self.schema
     }
 
-    /// Items and fluids, sorted by [`Item::id`].
+    /// Every registry's full name, sorted. These are indexed by [`Item::registry`] and
+    /// [`Tag::registry`].
+    #[inline]
+    #[must_use]
+    pub fn registries(&self) -> &[String] {
+        &self.registries
+    }
+
+    /// The full name of the registry at `registry`, e.g. `minecraft:fluid`.
+    ///
+    /// # Panics
+    ///
+    /// If `registry` is out of bounds for this graph.
+    #[inline]
+    #[must_use]
+    pub fn registry(&self, registry: RegistryIndex) -> &str {
+        self.registries
+            .get(registry.index())
+            .expect("registry index in bounds for this graph")
+    }
+
+    /// Every registry's entries, sorted by [`Item::id`], then by their registry's name.
     #[inline]
     #[must_use]
     pub fn items(&self) -> &[Item] {
@@ -419,10 +500,10 @@ impl Graph {
             .expect("recipe index in bounds for this graph")
     }
 
-    /// Interned tag names. These are indexed by [`Item::tags`] and [`Slot::tag`].
+    /// Interned tags. These are indexed by [`Item::tags`] and [`Slot::tag`].
     #[inline]
     #[must_use]
-    pub fn tags(&self) -> &[String] {
+    pub fn tags(&self) -> &[Tag] {
         &self.tags
     }
 
@@ -438,22 +519,23 @@ impl Graph {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Graph, Item, ItemIndex, ItemKind, Output, Recipe, Slot};
+    use super::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
     use crate::graph_dsl;
 
     #[test]
     fn graph_json_round_trip_is_stable() {
         let graph = Graph {
-            schema: 1,
+            schema: 2,
+            registries: vec!["minecraft:item".to_owned()],
             items: vec![
                 Item {
                     id: "minecraft:iron_ingot".to_owned(),
-                    kind: ItemKind::Item,
+                    registry: RegistryIndex(0),
                     tags: BTreeSet::from([0]),
                 },
                 Item {
                     id: "minecraft:iron_ore".to_owned(),
-                    kind: ItemKind::Item,
+                    registry: RegistryIndex(0),
                     tags: BTreeSet::new(),
                 },
             ],
@@ -474,7 +556,10 @@ mod tests {
                 eu_t: None,
                 ticks: Some(200),
             }],
-            tags: vec!["forge:ingots/iron".to_owned()],
+            tags: vec![Tag {
+                id: "forge:ingots/iron".to_owned(),
+                registry: RegistryIndex(0),
+            }],
             recipe_types: vec!["minecraft:smelting".to_owned()],
         };
 
