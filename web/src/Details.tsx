@@ -1,5 +1,5 @@
-import { For, Show, type JSX, type ParentProps } from "solid-js";
-import type { ItemDetail, Link, Links, RecipeDetail } from "./session";
+import { For, Show, type ParentProps } from "solid-js";
+import type { ItemDetail, Link, Links, RecipeDetail, WhyStep } from "./session";
 
 // What the Explorer shows details of.
 export type Target = Pick<Link, "kind" | "id">;
@@ -66,6 +66,11 @@ function Liveness(props: { live: boolean; needed: string }) {
     </span>
   );
 }
+
+// A step of why an item's needed as what it lists: the recipe and what it
+// makes, or the rule's reason.
+const entriesOf = (step: WhyStep): (Link | string)[] =>
+  "via" in step ? [step.via.recipe, step.via.output] : [step.required];
 
 // A clickable id, opening that item's or recipe's details.
 function LinkButton(props: { link: Link; navigation: Navigation }) {
@@ -136,6 +141,7 @@ export function ItemDetailView(props: {
   detail: ItemDetail;
   navigation: Navigation;
 }) {
+  const why = () => props.detail.why.flatMap(entriesOf);
   return (
     <>
       <h3 class="detail-title item">{props.detail.id}</h3>
@@ -150,26 +156,23 @@ export function ItemDetailView(props: {
 
       <Show when={props.detail.why.length > 0}>
         <Section title="Why it's needed">
+          {/* The item itself, then each recipe it's an input of and what that
+              makes, up to the rule requiring the last one. */}
           <ol class="why">
-            <For each={props.detail.why}>
-              {(step): JSX.Element =>
-                "via" in step ? (
-                  <li>
-                    input of{" "}
-                    <LinkButton
-                      link={step.via.recipe}
-                      navigation={props.navigation}
-                    />
-                    , which makes{" "}
-                    <LinkButton
-                      link={step.via.output}
-                      navigation={props.navigation}
-                    />
-                  </li>
-                ) : (
-                  <li>required by {step.required}</li>
-                )
-              }
+            <li class="why-start">{props.detail.id}</li>
+            <For each={why()}>
+              {(entry) => (
+                <li>
+                  <span class="hint" aria-hidden="true">
+                    ↳{" "}
+                  </span>
+                  {typeof entry === "string" ? (
+                    entry
+                  ) : (
+                    <LinkButton link={entry} navigation={props.navigation} />
+                  )}
+                </li>
+              )}
             </For>
           </ol>
         </Section>

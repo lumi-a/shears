@@ -713,9 +713,14 @@ ul.slots ul.links {
 }
 
 ol.why {
-  margin: 0;
-  padding-left: 1.5rem;
+  padding: 0;
+  list-style: none;
   font-size: var(--font-size-small);
+}
+
+/* The item whose details these are, not a link to itself. */
+ol.why > .why-start {
+  color: var(--item);
 }
 
 /* Ids you can click, looking like text rather than buttons. */
