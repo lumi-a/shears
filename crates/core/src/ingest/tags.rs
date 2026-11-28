@@ -13,7 +13,9 @@ use crate::model::ItemIndex;
 /// tag-resolved yet.
 ///
 /// Item and fluid tags share one namespace here, same as `Slot`/`Item` don't otherwise
-/// distinguish "an item tag" from "a fluid tag".
+/// distinguish "an item tag" from "a fluid tag". So when both define a tag, the item tag is
+/// kept and the collision reported. A recipe asking for the fluid tag then gets the item
+/// tag's members. Keeping them apart needs the shapes to say which slots hold fluids.
 ///
 /// TODO: Should we distinguish the two, for sake of performance?
 pub(super) fn read_registries_and_tags(
@@ -26,7 +28,8 @@ pub(super) fn read_registries_and_tags(
 ) {
     let mut item_keys = BTreeSet::new();
     let mut fluid_keys = BTreeSet::new();
-    let mut raw_tags = BTreeMap::new();
+    let mut item_tags = BTreeMap::new();
+    let mut fluid_tags = BTreeMap::new();
 
     for file in files {
         match file.path.as_str() {
@@ -39,15 +42,30 @@ pub(super) fn read_registries_and_tags(
                 Err(message) => report.fail(About::file(&file.path), message),
             },
             path => {
-                if let Some(tag_id) = tag_id_from_path(path) {
+                if let Some((tag_id, is_fluid)) = tag_id_from_path(path) {
                     match parse_tag_members(&file.bytes) {
                         Ok(members) => {
-                            let _: Option<Vec<String>> = raw_tags.insert(tag_id, members);
+                            let tags = if is_fluid {
+                                &mut fluid_tags
+                            } else {
+                                &mut item_tags
+                            };
+                            let _: Option<Vec<String>> = tags.insert(tag_id, members);
                         }
                         Err(message) => report.fail(About::file(&file.path), message),
                     }
                 }
             }
+        }
+    }
+
+    let mut raw_tags = fluid_tags;
+    for (tag_id, members) in item_tags {
+        if raw_tags.insert(tag_id.clone(), members).is_some() {
+            report.fail(
+                About::tag(&tag_id),
+                "defined as both an item and a fluid tag, only the item tag will be kept",
+            );
         }
     }
 
@@ -89,17 +107,20 @@ pub(super) fn parse_tag_members(bytes: &[u8]) -> Result<Vec<String>, String> {
 }
 
 /// Maps a raw file path under `tags/minecraft/item/` or `tags/minecraft/fluid/` to the tag id
-/// it defines.
+/// it defines, and whether it's a fluid tag.
 ///
-/// For instance, maps `tags/minecraft/item/forge/dusts.json` to `forge:dusts`, and
-/// `tags/minecraft/fluid/forge/oxygen.json` to `forge:oxygen`.
-pub(super) fn tag_id_from_path(path: &str) -> Option<String> {
-    let rest = path
+/// For instance, maps `tags/minecraft/item/forge/dusts.json` to `("forge:dusts", false)`, and
+/// `tags/minecraft/fluid/forge/oxygen.json` to `("forge:oxygen", true)`.
+pub(super) fn tag_id_from_path(path: &str) -> Option<(String, bool)> {
+    let (rest, is_fluid) = path
         .strip_prefix("tags/minecraft/item/")
-        .or_else(|| path.strip_prefix("tags/minecraft/fluid/"))?
-        .strip_suffix(".json")?;
-    let (namespace, name) = rest.split_once('/')?;
-    Some(format!("{namespace}:{name}"))
+        .map(|rest| (rest, false))
+        .or_else(|| {
+            path.strip_prefix("tags/minecraft/fluid/")
+                .map(|rest| (rest, true))
+        })?;
+    let (namespace, name) = rest.strip_suffix(".json")?.split_once('/')?;
+    Some((format!("{namespace}:{name}"), is_fluid))
 }
 
 /// Resolves a tag to its recursively-expanded members, as plain ids (not yet interned).
@@ -219,20 +240,69 @@ mod tests {
     use core::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{parse_tag_members, resolve_all_tags, tag_id_from_path};
-    use crate::ingest::{About, ItemInterner, ParseReport};
+    use super::{
+        parse_tag_members, read_registries_and_tags, resolve_all_tags, tag_id_from_path,
+    };
+    use crate::ingest::{About, ItemInterner, ParseReport, RawFile};
 
     #[test]
     fn tag_id_from_path_accepts_both_item_and_fluid_tags() {
         assert_eq!(
             tag_id_from_path("tags/minecraft/item/forge/dusts.json"),
-            Some("forge:dusts".to_owned())
+            Some(("forge:dusts".to_owned(), false))
         );
         assert_eq!(
             tag_id_from_path("tags/minecraft/fluid/forge/oxygen.json"),
-            Some("forge:oxygen".to_owned())
+            Some(("forge:oxygen".to_owned(), true))
         );
         assert_eq!(tag_id_from_path("recipes/minecraft/stick.json"), None);
+    }
+
+    /// Monifactory's `forge:silicon` is both, with different members.
+    #[test]
+    fn an_item_tag_wins_over_a_fluid_tag_of_the_same_name_and_is_reported() {
+        let file = |path: &str, bytes: &[u8]| RawFile {
+            path: path.to_owned(),
+            bytes: bytes.to_vec(),
+        };
+        // The fluid tag comes last, so the order of the files doesn't decide.
+        let files = [
+            file(
+                "tags/minecraft/item/forge/silicon.json",
+                br#"["ae2:silicon"]"#,
+            ),
+            file(
+                "tags/minecraft/fluid/forge/silicon.json",
+                br#"["gtceu:silicon"]"#,
+            ),
+            file(
+                "tags/minecraft/fluid/forge/water.json",
+                br#"["minecraft:water"]"#,
+            ),
+        ];
+        let mut report = ParseReport::default();
+
+        let (_, _, raw_tags) = read_registries_and_tags(&files, &mut report);
+
+        assert_eq!(
+            raw_tags,
+            BTreeMap::from([
+                ("forge:silicon".to_owned(), vec!["ae2:silicon".to_owned()]),
+                ("forge:water".to_owned(), vec!["minecraft:water".to_owned()]),
+            ])
+        );
+        let diagnostics: Vec<(&About, &str)> = report
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (&diagnostic.about, diagnostic.message.as_str()))
+            .collect();
+        assert_eq!(
+            diagnostics,
+            [(
+                &About::tag("forge:silicon"),
+                "defined as both an item and a fluid tag, only the item tag will be kept"
+            )]
+        );
     }
 
     #[test]
