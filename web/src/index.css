@@ -666,15 +666,6 @@ h3 {
   color: var(--recipe);
 }
 
-/* Before the id, on its line. */
-.detail-kind {
-  margin-right: var(--space-2);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-small);
-  font-weight: normal;
-  color: var(--fg-muted);
-}
-
 .detail-section > summary {
   margin-top: var(--space-3);
   font-weight: 600;
