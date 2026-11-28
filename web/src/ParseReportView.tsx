@@ -143,16 +143,12 @@ export function ParseReportView(props: {
   showFile: (path: string) => void;
 }) {
   const groups = createMemo(() => groupByMessage(props.report.diagnostics));
-  const recipeTypes = createMemo(() =>
-    Object.entries(props.report.recipe_type_counts).sort(
-      ([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b),
-    ),
-  );
 
   return (
     <section class="parse-report">
       <h3>
-        Diagnostics ({props.report.diagnostics.length} across {groups().length})
+        Diagnostics ({props.report.diagnostics.length} across {groups().length}{" "}
+        groups)
       </h3>
       <For each={groups()}>
         {(group) => (
@@ -177,53 +173,6 @@ export function ParseReportView(props: {
           </LazyDetails>
         )}
       </For>
-
-      <h3>Recipe files</h3>
-      <LazyDetails
-        summary={
-          <>
-            <span class="count">{recipeTypes().length}</span>
-            <span class="label">recipe types</span>
-          </>
-        }
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>type</th>
-              <th>files</th>
-            </tr>
-          </thead>
-          <tbody>
-            <For each={recipeTypes()}>
-              {([type, count]) => (
-                <tr>
-                  <td>{type}</td>
-                  <td class="count">{count}</td>
-                </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
-      </LazyDetails>
-      <LazyDetails
-        summary={
-          <>
-            <span class="count">
-              {props.report.registered_but_unreferenced.length}
-            </span>
-            <span class="label">
-              registered ids no recipe or tag references
-            </span>
-          </>
-        }
-      >
-        <CappedList items={props.report.registered_but_unreferenced}>
-          {(id) => (
-            <OpenButton target={{ kind: "item", id }} open={props.open} />
-          )}
-        </CappedList>
-      </LazyDetails>
     </section>
   );
 }

@@ -53,7 +53,7 @@ function DiffView(props: {
 
   return (
     <>
-      <h4>Since the previous analysis</h4>
+      <h4>Compared to previous analysis</h4>
       <Show
         when={changes().length > 0}
         fallback={<p class="hint">No change.</p>}
@@ -98,7 +98,7 @@ export function AnalysisView(props: {
     <section class="analysis">
       <h3>Analysis</h3>
       <Show when={props.result === undefined}>
-        <p class="hint">Write rules in rules.toml, then press Analyze.</p>
+        <p class="hint">First write rules in rules.toml, then press Analyze.</p>
       </Show>
       <Show when={props.result?.error}>
         {(error) => <pre class="error">{error()}</pre>}
@@ -108,7 +108,9 @@ export function AnalysisView(props: {
           <>
             <ul>
               <li>
-                {count(analysis().required_count)} items (directly) required
+                {count(analysis().required_count)} of {count(props.itemCount)}{" "}
+                items directly required{" "}
+                {percent(analysis().required_count, props.itemCount)}
               </li>
               <li>
                 {count(analysis().transitively_required_item_count)} of{" "}
