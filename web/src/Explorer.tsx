@@ -245,7 +245,7 @@ export function Explorer(props: {
       <div class="explorer-search">
         <input
           type="search"
-          placeholder={`iron ingot { mod = "gtceu" }, or /regex/`}
+          placeholder={`skystone /(regex)?/ {mod = "ae2"} !smooth`}
           aria-label="Search"
           spellcheck={false}
           value={query()}
