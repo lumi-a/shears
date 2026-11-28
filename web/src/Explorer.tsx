@@ -1,4 +1,11 @@
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js";
 import {
   ItemDetailView,
   LinkText,
@@ -197,8 +204,25 @@ export function Explorer(props: {
     </div>
   );
 
+  // Backspace goes back and Shift+Backspace forward while the focus
+  // is in the details or nowhere in particular.
+  let detailPane!: HTMLDivElement;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Backspace" || event.altKey || event.ctrlKey) return;
+    if (event.metaKey || event.defaultPrevented) return;
+    const focused = event.target;
+    if (focused !== document.body && !detailPane.contains(focused as Node))
+      return;
+    const next = position() + (event.shiftKey ? 1 : -1);
+    if (next < 0 || next >= history().length) return;
+    event.preventDefault();
+    setPosition(next);
+  };
+  document.addEventListener("keydown", onKeyDown);
+  onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+
   const details = (
-    <div class="explorer-detail">
+    <div class="explorer-detail" ref={(element) => (detailPane = element)}>
       <div class="detail-body">
         <div class="history">
           <button
