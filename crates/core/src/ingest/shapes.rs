@@ -32,10 +32,11 @@ use crate::model::{Output, Slot};
 enum BaseRef {
     /// Read the base id from this path.
     Path(Path),
-    /// Always this exact id.
+    /// Always this exact id, for entries where the member's [`IdSuffix`] resolves.
     ///
     /// For example, `gtceu:programmed_circuit`, which isn't written anywhere in a
-    /// circuit-configuration slot's own JSON.
+    /// circuit-configuration slot's own JSON. Since the id itself isn't in the entry, the id
+    /// suffix is what says that an entry is one, so a literal member needs one.
     Literal(String),
 }
 
@@ -407,6 +408,12 @@ fn resolve_member_case(
         }
     };
 
+    if matches!(base, BaseRef::Literal(_)) && raw.id_suffix.is_none() {
+        return Err(error(
+            "`literal_item` needs an `id_suffix`, or it would match every entry",
+        ));
+    }
+
     let id_suffix = match raw.id_suffix {
         None => None,
         Some(RawIdSuffix {
@@ -462,9 +469,10 @@ fn resolve_slot_spec(
 
 /// Tries each of `members` against `node` in order, returning the first that resolves.
 ///
-/// For [`MemberSource::Item`], an [`IdSuffix`] that doesn't resolve on `node` just means this
-/// particular entry doesn't have one. In this case, we use the base id unsuffixed, and this is
-/// not treated as an error. In fact, most recipes in modern Gregtech do not have NBT.
+/// For [`MemberSource::Item`] with a [`BaseRef::Path`], an [`IdSuffix`] that doesn't resolve
+/// on `node` just means this particular entry doesn't have one. In this case, we use the base
+/// id unsuffixed, and this is not treated as an error. In fact, most recipes in modern
+/// Gregtech do not have NBT. With a [`BaseRef::Literal`], the member doesn't match then.
 ///
 /// # Errors
 ///
@@ -485,19 +493,24 @@ fn extract_leaf(
                 }
             }
             MemberSource::Item { base, id_suffix } => {
-                let maybe_base = match base {
-                    BaseRef::Path(path) => path
-                        .resolve(node)
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    BaseRef::Literal(id) => Some(id.clone()),
-                };
-                let Some(base_id) = maybe_base else {
-                    continue;
+                let suffix = id_suffix
+                    .as_ref()
+                    .and_then(|spec| suffix_on(spec, node));
+                let base_id = match base {
+                    BaseRef::Path(path) => match path.resolve(node).and_then(Value::as_str) {
+                        Some(id) => id,
+                        None => continue,
+                    },
+                    BaseRef::Literal(id) => {
+                        if suffix.is_none() {
+                            continue;
+                        }
+                        id.as_str()
+                    }
                 };
                 return Ok(Leaf {
                     registry: resolver.registry(&member.registry)?,
-                    kind: LeafKind::Item(fold_id_suffix(base_id, id_suffix.as_ref(), node)),
+                    kind: LeafKind::Item(format!("{base_id}{}", suffix.unwrap_or_default())),
                 });
             }
         }
@@ -505,20 +518,17 @@ fn extract_leaf(
     Err("unrecognized member shape".to_owned())
 }
 
-/// Appends `id_suffix`'s value onto `base_id`, if it resolves on `node`.
-fn fold_id_suffix(base_id: String, id_suffix: Option<&IdSuffix>, node: &Value) -> String {
+/// What `id_suffix` appends to an id on `node`, if it resolves there.
+fn suffix_on(id_suffix: &IdSuffix, node: &Value) -> Option<String> {
     match id_suffix {
-        None => base_id,
-        Some(IdSuffix::Raw(path)) => match path.resolve(node).and_then(Value::as_str) {
-            Some(suffix) => format!("{base_id}{suffix}"),
-            None => base_id,
-        },
-        Some(IdSuffix::Configuration(path)) => {
-            match path.resolve(node).and_then(Value::as_u64) {
-                Some(configuration) => format!("{base_id}{{configuration:{configuration}}}"),
-                None => base_id,
-            }
-        }
+        IdSuffix::Raw(path) => path
+            .resolve(node)
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        IdSuffix::Configuration(path) => path
+            .resolve(node)
+            .and_then(Value::as_u64)
+            .map(|configuration| format!("{{configuration:{configuration}}}")),
     }
 }
 
@@ -930,6 +940,69 @@ mod tests {
         assert!((output.chance() - 1.0).abs() < f32::EPSILON);
     }
 
+    /// `alloy_blast_smelter/advanced_soldering_alloy`'s circuit, which is inside a sized
+    /// ingredient, and `autoclave/autoclave_dust_apatite_water`'s output, which is a bare
+    /// `item`.
+    #[test]
+    fn gtceu_machine_shape_reads_a_sized_circuit_and_a_bare_output_item() {
+        let shapes = Shapes::builtin();
+        let shape = shapes
+            .shape_for("gtceu:autoclave")
+            .expect("gtceu:autoclave is recipe_to_shape'ed to a shape");
+        let parts = PlainResolverParts::default();
+        let resolver = parts.resolver();
+
+        let value = json!({
+            "type": "gtceu:autoclave",
+            "inputs": {"item": [
+                {"content": {"type": "gtceu:sized", "count": 1, "ingredient": {"type": "gtceu:circuit", "configuration": 10}}, "chance": 0}
+            ]},
+            "outputs": {"item": [
+                {"content": {"item": "gtceu:apatite_gem"}, "chance": 7500}
+            ]}
+        });
+
+        let draft =
+            super::apply("test".to_owned(), &value, shape, &resolver).expect("valid recipe");
+
+        let mut interner = parts.interner.borrow_mut();
+        let input = draft.inputs.first().expect("one input");
+        assert_eq!(
+            input.members().iter().copied().collect::<Vec<_>>(),
+            [interner.intern(
+                PlainResolverParts::ITEM,
+                "gtceu:programmed_circuit{configuration:10}"
+            )]
+        );
+        let output = draft.outputs.first().expect("one output");
+        assert_eq!(
+            output.item(),
+            interner.intern(PlainResolverParts::ITEM, "gtceu:apatite_gem")
+        );
+        assert_eq!(output.count(), 1);
+    }
+
+    /// Only a circuit's configuration says it's a circuit, so an input that's neither an
+    /// item, a tag nor a circuit isn't read as an unconfigured one.
+    #[test]
+    fn gtceu_machine_shape_doesnt_read_an_unknown_input_as_a_circuit() {
+        let shapes = Shapes::builtin();
+        let shape = shapes
+            .shape_for("gtceu:autoclave")
+            .expect("gtceu:autoclave is recipe_to_shape'ed to a shape");
+        let parts = PlainResolverParts::default();
+
+        let error = super::apply(
+            "test".to_owned(),
+            &json!({"inputs": {"item": [{"content": {"type": "made_up:ingredient"}}]}}),
+            shape,
+            &parts.resolver(),
+        )
+        .expect_err("an unknown input");
+
+        assert_eq!(error, "unrecognized member shape");
+    }
+
     #[test]
     fn a_member_with_conflicting_or_missing_sources_is_an_error() {
         let cases = [
@@ -944,6 +1017,10 @@ mod tests {
             (
                 r#"{ item = "item", literal_item = "a:b", registry = "minecraft:item" }"#,
                 "`item` and `literal_item` are mutually exclusive",
+            ),
+            (
+                r#"{ literal_item = "a:b", registry = "minecraft:item" }"#,
+                "`literal_item` needs an `id_suffix`, or it would match every entry",
             ),
             (
                 r#"{ item = "item", id_suffix = {}, registry = "minecraft:item" }"#,

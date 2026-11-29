@@ -20,6 +20,7 @@ member = [
     { item = "content.ingredient.item", id_suffix = { raw = "content.ingredient.nbt" }, registry = "minecraft:item" },
     { tag = "content.ingredient.tag", registry = "minecraft:item" },
     { literal_item = "gtceu:programmed_circuit", id_suffix = { configuration = "content.configuration" }, registry = "minecraft:item" },
+    { literal_item = "gtceu:programmed_circuit", id_suffix = { configuration = "content.ingredient.configuration" }, registry = "minecraft:item" },
 ]
 
 [[shape.gtceu-machine.input]]
@@ -37,6 +38,7 @@ count = "content.count"
 chance = { numerator = "chance", denominator = "maxChance", default_denominator = 10000 }
 member = [
     { item = "content.ingredient.item", id_suffix = { raw = "content.ingredient.nbt" }, registry = "minecraft:item" },
+    { item = "content.item", registry = "minecraft:item" },
 ]
 
 [[shape.gtceu-machine.output]]
