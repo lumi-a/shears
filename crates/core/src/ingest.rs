@@ -759,9 +759,9 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        About, DEFAULT_SHAPES_TOML, Entry, ParseReport, PlainResolverParts, RegistryContents,
-        build_items, diagnostics_of, ingest, raw_file, recipe_id_from_path, recipe_path,
-        resolve_output_id, with_namespace,
+        About, DEFAULT_SHAPES_TOML, Entry, ParseReport, PlainResolverParts, RawFile,
+        RegistryContents, build_items, diagnostics_of, ingest, raw_file, recipe_id_from_path,
+        recipe_path, resolve_output_id, with_namespace,
     };
     use crate::model::{ItemIndex, RegistryIndex};
 
@@ -1142,5 +1142,138 @@ mod tests {
             [ItemIndex::new(1)]
         );
         assert_eq!(output.item(), ItemIndex::new(0));
+    }
+
+    /// `files` and an item and a fluid registry file with nothing in them, so those don't
+    /// get reported as missing.
+    fn with_empty_registries<const N: usize>(files: [RawFile; N]) -> Vec<RawFile> {
+        [
+            raw_file("registries/item.json", b"{}"),
+            raw_file("registries/fluid.json", b"{}"),
+        ]
+        .into_iter()
+        .chain(files)
+        .collect()
+    }
+
+    #[test]
+    fn a_broken_recipe_file_is_reported_and_skipped() {
+        let files = with_empty_registries([
+            raw_file("recipes/stray.json", b"{}"),
+            raw_file("recipes/minecraft/broken.json", b"{"),
+            raw_file("recipes/minecraft/untyped.json", b"{}"),
+            raw_file(
+                "recipes/minecraft/keyless.json",
+                br#"{"type": "minecraft:crafting_shaped"}"#,
+            ),
+            raw_file(
+                "recipes/gtceu/extractor/broken_output.json",
+                br#"{"type": "gtceu:extractor", "outputs": {"item": [{"content": 5}]}}"#,
+            ),
+            raw_file(
+                "recipes/made_up/thing.json",
+                br#"{"type": "made_up:machine"}"#,
+            ),
+        ]);
+
+        let (graph, report) =
+            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+
+        assert!(graph.recipes().is_empty());
+        assert_eq!(
+            diagnostics_of(&report),
+            [
+                (
+                    &About::file("recipes/stray.json"),
+                    "can't derive a recipe id from this path"
+                ),
+                (
+                    &About::file("recipes/minecraft/broken.json"),
+                    "invalid JSON: EOF while parsing an object at line 1 column 1"
+                ),
+                (
+                    &About::file("recipes/minecraft/untyped.json"),
+                    "missing \"type\""
+                ),
+                (
+                    &About::file("recipes/minecraft/keyless.json"),
+                    "missing or malformed `key`"
+                ),
+                (
+                    &About::file("recipes/gtceu/extractor/broken_output.json"),
+                    "unrecognized member shape"
+                ),
+                (
+                    &About::file("recipes/made_up/thing.json"),
+                    "no adapter for recipe type \"made_up:machine\" yet"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_broken_registry_or_tag_file_is_reported() {
+        let files = [
+            raw_file("registries/item.json", b"[]"),
+            raw_file("registries/fluid.json", b"{"),
+            raw_file("tags/minecraft/item/forge/numbers.json", b"[1]"),
+            raw_file("tags/minecraft/item/forge/object.json", b"{}"),
+        ];
+
+        let (graph, report) =
+            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+
+        assert!(graph.items().is_empty());
+        assert!(graph.tags().is_empty());
+        assert_eq!(
+            diagnostics_of(&report),
+            [
+                (
+                    &About::file("registries/item.json"),
+                    "expected a JSON object"
+                ),
+                (
+                    &About::file("registries/fluid.json"),
+                    "invalid JSON: EOF while parsing an object at line 1 column 1"
+                ),
+                (
+                    &About::file("tags/minecraft/item/forge/numbers.json"),
+                    "tag member is not a string"
+                ),
+                (
+                    &About::file("tags/minecraft/item/forge/object.json"),
+                    "expected a JSON array"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tag_cycle_or_a_missing_nested_tag_is_reported() {
+        let files = with_empty_registries([
+            raw_file("tags/minecraft/item/forge/a.json", br##"["#forge:b"]"##),
+            raw_file("tags/minecraft/item/forge/b.json", br##"["#forge:a"]"##),
+            raw_file(
+                "tags/minecraft/item/forge/c.json",
+                br##"["#forge:missing"]"##,
+            ),
+        ]);
+
+        let (_, report) =
+            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+
+        assert_eq!(
+            diagnostics_of(&report),
+            [
+                (
+                    &About::tag("minecraft:item", "forge:a"),
+                    "cyclic tag reference"
+                ),
+                (
+                    &About::tag("minecraft:item", "forge:missing"),
+                    "referenced tag has no tag file"
+                ),
+            ]
+        );
     }
 }
