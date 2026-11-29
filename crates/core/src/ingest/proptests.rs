@@ -7,7 +7,7 @@
 use proptest::prelude::*;
 use serde_json::Value;
 
-use super::{ingest, raw_file, ParseReport, RawFile, DEFAULT_SHAPES_TOML};
+use super::{ingest, raw_file, ParseReport, RawFile, DEFAULT_PARSING_TOML};
 use crate::model::Graph;
 
 /// Each file's template + path.
@@ -228,7 +228,7 @@ fn arb_files() -> impl Strategy<Value = Vec<RawFile>> {
 
 /// Ingests `files` with the default shapes, which always parse.
 fn ingest_default(files: &[RawFile]) -> (Graph, ParseReport) {
-    ingest(files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid")
+    ingest(files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid")
 }
 
 /// Fails unless every index in `graph` is in bounds, and its registries, items and recipes

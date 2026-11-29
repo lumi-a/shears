@@ -38,7 +38,7 @@ fn bench_ingest(c: &mut Criterion) {
         b.iter(|| {
             ingest::ingest(
                 criterion::black_box(&files),
-                criterion::black_box(ingest::DEFAULT_SHAPES_TOML),
+                criterion::black_box(ingest::DEFAULT_PARSING_TOML),
             )
         });
     });

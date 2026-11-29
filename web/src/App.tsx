@@ -22,12 +22,12 @@ function App() {
   const busy = () => working() !== "";
   const [error, setError] = createSignal("");
   const [info, setInfo] = createSignal<SessionInfo>();
-  // parsing.toml's contents as edited, and as last successfully ingested with.
+  // parsing.shears.toml's contents as edited, and as last successfully ingested with.
   // Empty is valid: only vanilla recipe types then.
-  const [shapesToml, setShapesToml] = createSignal("");
-  const [appliedShapesToml, setAppliedShapesToml] = createSignal("");
+  const [parsingToml, setParsingToml] = createSignal("");
+  const [appliedParsingToml, setAppliedParsingToml] = createSignal("");
   const shapesChanged = () =>
-    info() !== undefined && shapesToml() !== appliedShapesToml();
+    info() !== undefined && parsingToml() !== appliedParsingToml();
   // rules.shears.toml's contents.
   const [rulesToml, setRulesToml] = createSignal("");
   // The latest Analyze. undefined until the first one.
@@ -67,7 +67,7 @@ function App() {
     let ingested = false;
     try {
       setInfo(await request(toml));
-      setAppliedShapesToml(toml);
+      setAppliedParsingToml(toml);
       ingested = true;
     } catch (caught) {
       setError(String(caught));
@@ -87,11 +87,11 @@ function App() {
     input.value = "";
     if (!file) return;
     openExport.hidePopover();
-    await run(shapesToml(), (toml) => session.open(file, toml));
+    await run(parsingToml(), (toml) => session.open(file, toml));
   };
 
   const onApplyShapes = () =>
-    run(shapesToml(), (toml) => session.reingest(toml));
+    run(parsingToml(), (toml) => session.reingest(toml));
 
   const onPreset = async (preset: Preset) => {
     openExport.hidePopover();
@@ -105,10 +105,10 @@ function App() {
       setWorking("");
       return;
     }
-    // The preset's parsing.toml replaces whatever was picked before.
-    const { archive, parsingToml } = fetched;
-    setShapesToml(parsingToml);
-    await run(parsingToml, (toml) => session.open(archive, toml));
+    // The preset's parsing.shears.toml replaces whatever was picked before.
+    const { archive } = fetched;
+    setParsingToml(fetched.parsingToml);
+    await run(fetched.parsingToml, (toml) => session.open(archive, toml));
   };
 
   const summary = (current: SessionInfo) =>
@@ -120,8 +120,8 @@ function App() {
     <RulesPane
       rulesToml={rulesToml()}
       setRulesToml={setRulesToml}
-      shapesToml={shapesToml()}
-      setShapesToml={setShapesToml}
+      parsingToml={parsingToml()}
+      setParsingToml={setParsingToml}
       shapesChanged={shapesChanged()}
       rulesChanged={rulesChanged()}
       busy={busy()}

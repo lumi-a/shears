@@ -1,8 +1,8 @@
 import { createSignal, For, Show } from "solid-js";
 import { TomlEditor } from "./TomlEditor";
 
-type Tab = "rules.shears.toml" | "parsing.toml";
-const TABS: Tab[] = ["rules.shears.toml", "parsing.toml"];
+type Tab = "rules.shears.toml" | "parsing.shears.toml";
+const TABS: Tab[] = ["rules.shears.toml", "parsing.shears.toml"];
 
 const RULES_PLACEHOLDER = `# Which items are needed. For example:
 #
@@ -24,13 +24,13 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-// The editors for rules.shears.toml and parsing.toml.
+// The editors for rules.shears.toml and parsing.shears.toml.
 export function RulesPane(props: {
   rulesToml: string;
   setRulesToml: (value: string) => void;
-  shapesToml: string;
-  setShapesToml: (value: string) => void;
-  // parsing.toml differs from what the current report was ingested with.
+  parsingToml: string;
+  setParsingToml: (value: string) => void;
+  // parsing.shears.toml differs from what the current report was ingested with.
   shapesChanged: boolean;
   // rules.shears.toml differs from what the current analysis ran with.
   rulesChanged: boolean;
@@ -42,7 +42,7 @@ export function RulesPane(props: {
 }) {
   const [tab, setTab] = createSignal<Tab>("rules.shears.toml");
   const textOf = (name: Tab) =>
-    name === "rules.shears.toml" ? props.rulesToml : props.shapesToml;
+    name === "rules.shears.toml" ? props.rulesToml : props.parsingToml;
 
   // Shared by the buttons and Ctrl+Enter in the editors.
   const canAnalyze = () => !props.busy && props.canAnalyze;
@@ -99,15 +99,15 @@ export function RulesPane(props: {
         <div
           class="tab-panel"
           role="tabpanel"
-          id="panel-parsing.toml"
-          aria-labelledby="tab-parsing.toml"
-          hidden={tab() !== "parsing.toml"}
+          id="panel-parsing.shears.toml"
+          aria-labelledby="tab-parsing.shears.toml"
+          hidden={tab() !== "parsing.shears.toml"}
         >
           <TomlEditor
-            label="parsing.toml"
+            label="parsing.shears.toml"
             placeholder="# How to parse recipe types that aren't vanilla. Empty: vanilla recipe types only."
-            value={props.shapesToml}
-            onChange={(value) => props.setShapesToml(value)}
+            value={props.parsingToml}
+            onChange={(value) => props.setParsingToml(value)}
             onRun={reingest}
           />
         </div>
@@ -115,7 +115,7 @@ export function RulesPane(props: {
 
       <div class="rules-actions">
         <Show
-          when={tab() === "parsing.toml"}
+          when={tab() === "parsing.shears.toml"}
           fallback={
             <>
               <button

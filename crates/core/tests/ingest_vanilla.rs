@@ -55,8 +55,8 @@ mod tests {
         assert_eq!(sorted_paths(&from_archive), sorted_paths(&from_directory));
 
         let ingested_json = |files: &[RawFile]| {
-            let (graph, _report) = ingest::ingest(files, ingest::DEFAULT_SHAPES_TOML)
-                .expect("DEFAULT_SHAPES_TOML is valid");
+            let (graph, _report) = ingest::ingest(files, ingest::DEFAULT_PARSING_TOML)
+                .expect("DEFAULT_PARSING_TOML is valid");
             serde_json::to_string(&graph).expect("serializing the ingested graph")
         };
         assert!(
@@ -72,8 +72,8 @@ mod tests {
         let root = scratch.path().join("vanilla-1.20.1");
 
         let files = io::read_export_dir(&root).expect("reading the extracted export");
-        let (graph, report) = ingest::ingest(&files, ingest::DEFAULT_SHAPES_TOML)
-            .expect("DEFAULT_SHAPES_TOML is valid");
+        let (graph, report) = ingest::ingest(&files, ingest::DEFAULT_PARSING_TOML)
+            .expect("DEFAULT_PARSING_TOML is valid");
 
         let graph_json = serde_json::to_value(&graph).expect("serializing the ingested graph");
         let items = graph_json

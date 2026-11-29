@@ -42,7 +42,7 @@ function handle(request: Request): Results[Kind] {
       // Only replace and free the old session once the new one succeeded.
       const opened = Session.open(
         new Uint8Array(request.bytes),
-        request.shapesToml,
+        request.parsingToml,
       );
       session?.free();
       session = opened;
@@ -50,7 +50,7 @@ function handle(request: Request): Results[Kind] {
     }
     case "reingest": {
       const reingested = current();
-      reingested.reingest(request.shapesToml);
+      reingested.reingest(request.parsingToml);
       return infoOf(reingested);
     }
     case "analyze":

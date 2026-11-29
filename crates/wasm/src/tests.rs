@@ -1,7 +1,7 @@
 //! Tests of [`Session`] on a small export, outside WASM.
 
 use serde_json::{json, Value};
-use shears_core::ingest::{RawFile, DEFAULT_SHAPES_TOML};
+use shears_core::ingest::{RawFile, DEFAULT_PARSING_TOML};
 
 use crate::{Error, Session};
 
@@ -39,9 +39,10 @@ fn export() -> Vec<RawFile> {
     .collect()
 }
 
-/// A session of [`export`], ingested with the vanilla preset (an empty parsing.toml).
+/// A session of [`export`], ingested with the vanilla preset (an empty parsing.shears.toml).
 fn session() -> Session {
-    Session::ingesting(String::new(), export(), "").expect("an empty parsing.toml parses")
+    Session::ingesting(String::new(), export(), "")
+        .expect("an empty parsing.shears.toml parses")
 }
 
 /// `result`'s JSON, parsed.
@@ -170,8 +171,8 @@ fn a_reingest_keeps_the_previous_analysis_to_diff_against() {
     analyze(&mut session, STICK_RULES);
 
     session
-        .reingest(DEFAULT_SHAPES_TOML)
-        .expect("DEFAULT_SHAPES_TOML parses");
+        .reingest(DEFAULT_PARSING_TOML)
+        .expect("DEFAULT_PARSING_TOML parses");
     let after = parsed(session.analyze_json(""));
 
     assert_eq!(

@@ -64,18 +64,18 @@ export class SessionClient {
     };
   }
 
-  // Uploads an export archive and ingests it with shapesToml (parsing.toml).
+  // Uploads an export archive and ingests it with parsingToml (parsing.shears.toml).
   // Replaces the current session only if this succeeds.
-  async open(archive: Blob, shapesToml: string): Promise<SessionInfo> {
+  async open(archive: Blob, parsingToml: string): Promise<SessionInfo> {
     const bytes = await archive.arrayBuffer();
     // Transferred (not copied) because the page doesn't need the bytes afterwards.
-    return this.#send({ kind: "open", bytes, shapesToml }, [bytes]);
+    return this.#send({ kind: "open", bytes, parsingToml }, [bytes]);
   }
 
-  // Ingests the current export again with a new parsing.toml. Keeps the old
-  // result if shapesToml doesn't parse.
-  reingest(shapesToml: string): Promise<SessionInfo> {
-    return this.#send({ kind: "reingest", shapesToml });
+  // Ingests the current export again with a new parsing.shears.toml. Keeps the old
+  // result if parsingToml doesn't parse.
+  reingest(parsingToml: string): Promise<SessionInfo> {
+    return this.#send({ kind: "reingest", parsingToml });
   }
 
   // Applies rulesToml (rules.shears.toml) to the current graph. Fails if it doesn't

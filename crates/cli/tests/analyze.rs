@@ -36,7 +36,8 @@ fn graph_json() -> String {
         path: path.to_owned(),
         bytes: text.as_bytes().to_vec(),
     });
-    let (graph, _report) = ingest::ingest(&files, "").expect("an empty parsing.toml parses");
+    let (graph, _report) =
+        ingest::ingest(&files, "").expect("an empty parsing.shears.toml parses");
     serde_json::to_string(&graph).expect("a graph serializes")
 }
 

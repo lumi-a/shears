@@ -4,7 +4,7 @@
 //!
 //! An item is an entry of one registry, and is told apart from others by its registry and its
 //! id together. The registries are `minecraft:item`, which the built-in vanilla adapters read,
-//! and every one parsing.toml's members name, e.g. `minecraft:fluid` or `mekanism:gas`.
+//! and every one parsing.shears.toml's members name, e.g. `minecraft:fluid` or `mekanism:gas`.
 //!
 //! No item's index is final until every recipe file has been seen. Everything passes through
 //! `ItemInterner` during a single pass over the recipe files. Each registry's file (e.g.
@@ -49,7 +49,7 @@ const ITEM_REGISTRY: &str = "minecraft:item";
 /// This crate's reference recipe-shape config, as plain TOML text.
 ///
 /// Only really useful for tests, not included by default.
-pub const DEFAULT_SHAPES_TOML: &str = include_str!("ingest/shapes.toml");
+pub const DEFAULT_PARSING_TOML: &str = include_str!("ingest/parsing.shears.toml");
 
 /// One file from the `/kubejs export`.
 #[derive(Debug)]
@@ -301,12 +301,12 @@ fn with_namespace(id: &str) -> Cow<'_, str> {
 /// Turns a raw export into a normalized graph and a parse report.
 ///
 /// Vanilla recipe types only, for now; everything else becomes an "unhandled recipe type"
-/// diagnostic rather than being silently dropped (unless `shapes_toml` describes a shape for
+/// diagnostic rather than being silently dropped (unless `parsing_toml` describes a shape for
 /// it instead).
 ///
 /// # Errors
 ///
-/// If `shapes_toml` itself fails to parse.
+/// If `parsing_toml` itself fails to parse.
 ///
 /// # Panics
 ///
@@ -318,9 +318,9 @@ fn with_namespace(id: &str) -> Cow<'_, str> {
 )]
 pub fn ingest(
     files: &[RawFile],
-    shapes_toml: &str,
+    parsing_toml: &str,
 ) -> Result<(Graph, ParseReport), ShapesError> {
-    let shapes = shapes::Shapes::parse(shapes_toml)?;
+    let shapes = shapes::Shapes::parse(parsing_toml)?;
     let mut report = ParseReport::default();
 
     let registries: Vec<String> = shapes
@@ -677,7 +677,7 @@ fn resolve_output_id(registry: RegistryIndex, id: &str, resolver: &Resolver<'_>)
 }
 
 /// Owned backing data for a [`Resolver`], with the registries `minecraft:fluid` and
-/// `minecraft:item`, which [`DEFAULT_SHAPES_TOML`] uses, and no tags but those added with
+/// `minecraft:item`, which [`DEFAULT_PARSING_TOML`] uses, and no tags but those added with
 /// [`Self::with_tag`].
 #[cfg(test)]
 struct PlainResolverParts {
@@ -762,7 +762,7 @@ mod tests {
     use super::{
         build_items, diagnostics_of, ingest, raw_file, recipe_id_from_path, recipe_path,
         resolve_output_id, with_namespace, About, Entry, ParseReport, PlainResolverParts,
-        RawFile, RegistryContents, DEFAULT_SHAPES_TOML,
+        RawFile, RegistryContents, DEFAULT_PARSING_TOML,
     };
     use crate::model::{ItemIndex, RegistryIndex};
 
@@ -1008,7 +1008,7 @@ mod tests {
         ];
 
         let (graph, report) =
-            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
 
         assert!(
             report.diagnostics.is_empty(),
@@ -1083,7 +1083,7 @@ mod tests {
         ];
 
         let (_graph, report) =
-            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
 
         assert_eq!(
             report.registered_but_unreferenced,
@@ -1116,7 +1116,7 @@ mod tests {
         ];
 
         let (graph, report) =
-            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
 
         assert!(
             report.diagnostics.is_empty(),
@@ -1178,7 +1178,7 @@ mod tests {
         ]);
 
         let (graph, report) =
-            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
 
         assert!(graph.recipes().is_empty());
         assert_eq!(
@@ -1222,7 +1222,7 @@ mod tests {
         ];
 
         let (graph, report) =
-            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
 
         assert!(graph.items().is_empty());
         assert!(graph.tags().is_empty());
@@ -1261,7 +1261,7 @@ mod tests {
         ]);
 
         let (_, report) =
-            ingest(&files, DEFAULT_SHAPES_TOML).expect("DEFAULT_SHAPES_TOML is valid");
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
 
         assert_eq!(
             diagnostics_of(&report),

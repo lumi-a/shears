@@ -46,8 +46,8 @@ action = { required = true }
 /// Benchmarks parsing and applying [`RULES_TOML`], then the transitive-requirement pass.
 fn bench_analyze(c: &mut Criterion) {
     let files = support::read_fixture_in_memory(&support::archive_path());
-    let (graph, _report) = ingest::ingest(&files, ingest::DEFAULT_SHAPES_TOML)
-        .expect("the default parsing.toml parses");
+    let (graph, _report) = ingest::ingest(&files, ingest::DEFAULT_PARSING_TOML)
+        .expect("the default parsing.shears.toml parses");
 
     let mut group = c.benchmark_group("analyze");
     group.sample_size(20);

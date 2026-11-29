@@ -83,7 +83,7 @@ const ruleHeaders = {
 };
 
 // Marks each item or recipe rule's header with its kind, so it's coloured like
-// the item and recipe links. Harmless in parsing.toml, which has no such
+// the item and recipe links. Harmless in parsing.shears.toml, which has no such
 // tables.
 function ruleDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
@@ -111,12 +111,12 @@ const ruleColours = ViewPlugin.fromClass(
 );
 
 // A CodeMirror editor for one TOML document. `value` coming from outside
-// (e.g. a preset's parsing.toml) replaces the document. Edits flow back
+// (e.g. a preset's parsing.shears.toml) replaces the document. Edits flow back
 // through `onChange`.
 export function TomlEditor(props: {
   value: string;
   onChange: (value: string) => void;
-  // The editor's accessible name, e.g. "parsing.toml".
+  // The editor's accessible name, e.g. "parsing.shears.toml".
   label: string;
   // Shown while the document is empty.
   placeholder: string;

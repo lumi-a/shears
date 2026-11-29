@@ -333,7 +333,8 @@ struct Analyzed {
 
 /// One uploaded export, consisting of its files and the graph ingested from them.
 ///
-/// The files stay in WASM so a changed parsing.toml can re-ingest without another upload.
+/// The files stay in WASM so a changed parsing.shears.toml can re-ingest without another
+/// upload.
 #[derive(Debug)]
 #[wasm_bindgen]
 pub struct Session {
@@ -361,32 +362,32 @@ pub struct Session {
 )]
 impl Session {
     /// Unpacks `bytes` (a `.zip` or `.tar.zst`), finds the export inside, and ingests it with
-    /// `shapes_toml` (parsing.toml's contents).
+    /// `parsing_toml` (parsing.shears.toml's contents).
     ///
     /// # Errors
     ///
     /// If `bytes` isn't a recognized or intact archive, doesn't contain an export, or
-    /// `shapes_toml` doesn't parse.
-    pub fn open(bytes: &[u8], shapes_toml: &str) -> Result<Self, Error> {
+    /// `parsing_toml` doesn't parse.
+    pub fn open(bytes: &[u8], parsing_toml: &str) -> Result<Self, Error> {
         let unpacked = archive::unpack(bytes).map_err(|error| Error::new(&error))?;
         let (root_directory, files) =
             find_root_directory::strip(unpacked).map_err(|error| Error::new(&error))?;
-        Self::ingesting(root_directory, files, shapes_toml)
+        Self::ingesting(root_directory, files, parsing_toml)
     }
 
     /// A session for the export `files`, from the wrapper directory `root_directory`,
-    /// ingested with `shapes_toml`.
+    /// ingested with `parsing_toml`.
     ///
     /// # Errors
     ///
-    /// If `shapes_toml` doesn't parse.
+    /// If `parsing_toml` doesn't parse.
     fn ingesting(
         root_directory: String,
         files: Vec<RawFile>,
-        shapes_toml: &str,
+        parsing_toml: &str,
     ) -> Result<Self, Error> {
         let (graph, report) =
-            ingest::ingest(&files, shapes_toml).map_err(|error| Error::new(&error))?;
+            ingest::ingest(&files, parsing_toml).map_err(|error| Error::new(&error))?;
         let lookups = Lookups::build(&graph);
         Ok(Self {
             root_directory,
@@ -399,17 +400,17 @@ impl Session {
         })
     }
 
-    /// Ingests the same files again with a new `shapes_toml`.
+    /// Ingests the same files again with a new `parsing_toml`.
     ///
     /// # Errors
     ///
-    /// If `shapes_toml` doesn't parse. The previous graph and report are kept then.
+    /// If `parsing_toml` doesn't parse. The previous graph and report are kept then.
     ///
     /// The latest analysis doesn't apply to the new graph, so it's kept only by id, to diff
     /// the next analysis against.
-    pub fn reingest(&mut self, shapes_toml: &str) -> Result<(), Error> {
+    pub fn reingest(&mut self, parsing_toml: &str) -> Result<(), Error> {
         let (graph, report) =
-            ingest::ingest(&self.files, shapes_toml).map_err(|error| Error::new(&error))?;
+            ingest::ingest(&self.files, parsing_toml).map_err(|error| Error::new(&error))?;
         // Without an analysis since the last re-ingest, the snapshot from before that stays.
         if let Some(analyzed) = self.analyzed.take() {
             self.before_reingest = Some(Snapshot::of(&self.graph, &analyzed.live));

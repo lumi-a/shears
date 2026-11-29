@@ -42,8 +42,8 @@ export interface SessionInfo {
 }
 
 export type RequestBody =
-  | { kind: "open"; bytes: ArrayBuffer; shapesToml: string }
-  | { kind: "reingest"; shapesToml: string }
+  | { kind: "open"; bytes: ArrayBuffer; parsingToml: string }
+  | { kind: "reingest"; parsingToml: string }
   | { kind: "analyze"; rulesToml: string }
   | {
       kind: "search";

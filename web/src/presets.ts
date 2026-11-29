@@ -6,12 +6,12 @@
 
 import monifactoryArchive from "../../fixtures/monifactory-0.13.8-normalmode.tar.zst?url";
 import vanillaArchive from "../../fixtures/vanilla-1.20.1.tar.zst?url";
-import monifactoryParsing from "../../crates/core/src/ingest/shapes.toml?url";
+import monifactoryParsing from "../../crates/core/src/ingest/parsing.shears.toml?url";
 
 export interface Preset {
   name: string;
   archiveUrl: string;
-  // undefined: an empty parsing.toml.
+  // undefined: an empty parsing.shears.toml.
   parsingUrl: string | undefined;
 }
 

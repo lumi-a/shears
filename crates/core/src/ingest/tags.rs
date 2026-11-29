@@ -91,7 +91,7 @@ pub(super) fn read_registries_and_tags(
         if !seen {
             report.fail(
                 About::file(registry_path),
-                format!("no such file, but parsing.toml uses the registry {name}"),
+                format!("no such file, but parsing.shears.toml uses the registry {name}"),
             );
         }
     }
@@ -401,7 +401,7 @@ mod tests {
             diagnostics_of(&report),
             [(
                 &About::file("registries/gas.json"),
-                "no such file, but parsing.toml uses the registry mekanism:gas"
+                "no such file, but parsing.shears.toml uses the registry mekanism:gas"
             )]
         );
     }

@@ -3,18 +3,19 @@
 //! This means the user can declare their own recipe shapes instead of relying on whatever
 //! hardcoded ones ship with the program.
 //!
-//! TODO: Not sure if shapes.toml is the right place for this, but it would be nice if pack
-//! authors could also specify recipes to be edited. E.g. in Monifactory's omnic synthesis, the
-//! mechanics for how you gain omnium is not at all well-described by the recipe files. The mod
-//! authors may then want to remove those recipes, and instead supply one of their own (in the
-//! case of omnium: "take all possible elements and turn them into X omnium nuggets").
+//! TODO: Not sure if parsing.shears.toml is the right place for this, but it would be nice if
+//! pack authors could also specify recipes to be edited. E.g. in Monifactory's omnic
+//! synthesis, the mechanics for how you gain omnium is not at all well-described by the recipe
+//! files. The mod authors may then want to remove those recipes, and instead supply one of
+//! their own (in the case of omnium: "take all possible elements and turn them into X omnium
+//! nuggets").
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::sync::OnceLock;
 
 #[cfg(test)]
-use crate::ingest::DEFAULT_SHAPES_TOML;
+use crate::ingest::DEFAULT_PARSING_TOML;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -197,7 +198,7 @@ pub enum ShapesError {
     UnknownShape(String),
 }
 
-/// `shapes.toml`'s document.
+/// `parsing.shears.toml`'s document.
 #[derive(Debug, Deserialize)]
 struct RawDocument {
     /// Shape name -> shape.
@@ -324,7 +325,7 @@ impl Shapes {
         })
     }
 
-    /// This crate's reference shapes ([`crate::ingest::DEFAULT_SHAPES_TOML`]).
+    /// This crate's reference shapes ([`crate::ingest::DEFAULT_PARSING_TOML`]).
     ///
     /// Only parsed once, and only useful for tests.
     ///
@@ -333,13 +334,14 @@ impl Shapes {
     ///
     /// # Panics
     ///
-    /// Never, unless `shapes.toml` itself is broken, which would be raised during the tests.
+    /// Never, unless `parsing.shears.toml` itself is broken, which would be raised during the
+    /// tests.
     #[cfg(test)]
     pub(super) fn builtin() -> &'static Self {
         static SHAPES: OnceLock<Shapes> = OnceLock::new();
         SHAPES.get_or_init(|| {
-            Self::parse(DEFAULT_SHAPES_TOML)
-                .expect("shapes.toml is valid, as checked by its own test")
+            Self::parse(DEFAULT_PARSING_TOML)
+                .expect("parsing.shears.toml is valid, as checked by its own test")
         })
     }
 
