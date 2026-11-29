@@ -28,7 +28,7 @@ function App() {
   const [appliedShapesToml, setAppliedShapesToml] = createSignal("");
   const shapesChanged = () =>
     info() !== undefined && shapesToml() !== appliedShapesToml();
-  // rules.toml's contents.
+  // rules.shears.toml's contents.
   const [rulesToml, setRulesToml] = createSignal("");
   // The latest Analyze. undefined until the first one.
   const [analysis, setAnalysis] = createSignal<AnalysisResult>();
@@ -42,7 +42,7 @@ function App() {
   // Nothing to show until an export is open. We offer one instead.
   onMount(() => openExport.showPopover());
 
-  // Analyzes with `toml`. A rules.toml that doesn't parse shows up in the
+  // Analyzes with `toml`. A rules.shears.toml that doesn't parse shows up in the
   // Report pane.
   const analyze = async (toml: string) => {
     setWorking("analyzing...");

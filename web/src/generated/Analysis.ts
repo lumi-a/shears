@@ -2,7 +2,7 @@
 import type { AnalysisDiff } from "./AnalysisDiff";
 
 /**
- * The results of applying rules.toml to the current graph.
+ * The results of applying rules.shears.toml to the current graph.
  */
 export type Analysis = { 
 /**

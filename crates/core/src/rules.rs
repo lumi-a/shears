@@ -1,4 +1,4 @@
-//! Rules set local analysis inputs from `rules.toml`.
+//! Rules set local analysis inputs from `rules.shears.toml`.
 //!
 //! Ordered selector -> action pairs. A selector selects a set of items or recipes, and an
 //! action does things like "set the item to be required", "specify the item as a world
@@ -312,7 +312,7 @@ struct RawRecipeRule {
     action: RawRecipeAction,
 }
 
-/// A `rules.toml` document's `[[item]]` and `[[recipe]]` entries.
+/// A `rules.shears.toml` document's `[[item]]` and `[[recipe]]` entries.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDocument {
@@ -391,7 +391,7 @@ fn for_each_matching_recipe(
     }
 }
 
-/// A `rules.toml` document's `[[item]]` and `[[recipe]]` entries, already parsed and
+/// A `rules.shears.toml` document's `[[item]]` and `[[recipe]]` entries, already parsed and
 /// validated.
 ///
 /// See the [module docs](self) for example rule files.

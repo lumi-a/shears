@@ -228,9 +228,9 @@ mod tests {
             "analyze",
             "graph.json",
             "--rules",
-            "presets/vanilla.toml",
+            "presets/vanilla.rules.shears.toml",
             "--rules",
-            "rules.toml",
+            "rules.shears.toml",
         ]);
 
         let Command::Analyze { graph, rules } = cli.command;
@@ -238,8 +238,8 @@ mod tests {
         assert_eq!(
             rules,
             vec![
-                PathBuf::from("presets/vanilla.toml"),
-                PathBuf::from("rules.toml"),
+                PathBuf::from("presets/vanilla.rules.shears.toml"),
+                PathBuf::from("rules.shears.toml"),
             ]
         );
     }

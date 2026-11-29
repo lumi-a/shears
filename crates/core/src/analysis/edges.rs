@@ -51,9 +51,9 @@ pub enum Cause {
     /// these required as their own step before the rules loop runs, separate from
     /// `Cause::Rule`.
     Pseudo,
-    /// A rule from `rules.toml`.
+    /// A rule from `rules.shears.toml`.
     ///
-    /// `file`, `kind` and `index` locate which rule, for `explain::why`. `rules.toml`
+    /// `file`, `kind` and `index` locate which rule, for `explain::why`. `rules.shears.toml`
     /// has two separate arrays (`[[item]]`, `[[recipe]]`), so `index` alone
     /// (a position within just one of those arrays) is ambiguous without `kind`.
     Rule {

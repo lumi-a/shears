@@ -53,7 +53,7 @@ impl From<Error> for JsValue {
     }
 }
 
-/// The results of applying rules.toml to the current graph.
+/// The results of applying rules.shears.toml to the current graph.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 struct Analysis {

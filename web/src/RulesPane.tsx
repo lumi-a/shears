@@ -1,8 +1,8 @@
 import { createSignal, For, Show } from "solid-js";
 import { TomlEditor } from "./TomlEditor";
 
-type Tab = "rules.toml" | "parsing.toml";
-const TABS: Tab[] = ["rules.toml", "parsing.toml"];
+type Tab = "rules.shears.toml" | "parsing.toml";
+const TABS: Tab[] = ["rules.shears.toml", "parsing.toml"];
 
 const RULES_PLACEHOLDER = `# Which items are needed. For example:
 #
@@ -24,7 +24,7 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-// The editors for rules.toml and parsing.toml.
+// The editors for rules.shears.toml and parsing.toml.
 export function RulesPane(props: {
   rulesToml: string;
   setRulesToml: (value: string) => void;
@@ -32,7 +32,7 @@ export function RulesPane(props: {
   setShapesToml: (value: string) => void;
   // parsing.toml differs from what the current report was ingested with.
   shapesChanged: boolean;
-  // rules.toml differs from what the current analysis ran with.
+  // rules.shears.toml differs from what the current analysis ran with.
   rulesChanged: boolean;
   busy: boolean;
   // Whether there's an export to analyze.
@@ -40,9 +40,9 @@ export function RulesPane(props: {
   onReingest: () => void;
   onAnalyze: () => void;
 }) {
-  const [tab, setTab] = createSignal<Tab>("rules.toml");
+  const [tab, setTab] = createSignal<Tab>("rules.shears.toml");
   const textOf = (name: Tab) =>
-    name === "rules.toml" ? props.rulesToml : props.shapesToml;
+    name === "rules.shears.toml" ? props.rulesToml : props.shapesToml;
 
   // Shared by the buttons and Ctrl+Enter in the editors.
   const canAnalyze = () => !props.busy && props.canAnalyze;
@@ -84,12 +84,12 @@ export function RulesPane(props: {
         <div
           class="tab-panel"
           role="tabpanel"
-          id="panel-rules.toml"
-          aria-labelledby="tab-rules.toml"
-          hidden={tab() !== "rules.toml"}
+          id="panel-rules.shears.toml"
+          aria-labelledby="tab-rules.shears.toml"
+          hidden={tab() !== "rules.shears.toml"}
         >
           <TomlEditor
-            label="rules.toml"
+            label="rules.shears.toml"
             placeholder={RULES_PLACEHOLDER}
             value={props.rulesToml}
             onChange={(value) => props.setRulesToml(value)}

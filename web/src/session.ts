@@ -78,7 +78,7 @@ export class SessionClient {
     return this.#send({ kind: "reingest", shapesToml });
   }
 
-  // Applies rulesToml (rules.toml) to the current graph. Fails if it doesn't
+  // Applies rulesToml (rules.shears.toml) to the current graph. Fails if it doesn't
   // parse.
   analyze(rulesToml: string): Promise<Analysis> {
     return this.#send({ kind: "analyze", rulesToml });

@@ -3,9 +3,9 @@ import { CappedList, LazyDetails, OpenButton } from "./ParseReportView";
 import type { Target } from "./Details";
 import type { Analysis, AnalysisDiff, ItemRef } from "./session";
 
-// What Analysis found or why rules.toml didn't parse.
+// What Analysis found or why rules.shears.toml didn't parse.
 export interface AnalysisResult {
-  // The rules.toml this ran with.
+  // The rules.shears.toml this ran with.
   rulesToml: string;
   // Exactly one of these is set.
   analysis?: Analysis;
@@ -96,7 +96,9 @@ export function AnalysisView(props: {
     <section class="analysis">
       <h3>Analysis</h3>
       <Show when={props.result === undefined}>
-        <p class="hint">First write rules in rules.toml, then press Analyze.</p>
+        <p class="hint">
+          First write rules in rules.shears.toml, then press Analyze.
+        </p>
       </Show>
       <Show when={props.result?.error}>
         {(error) => <pre class="error">{error()}</pre>}
