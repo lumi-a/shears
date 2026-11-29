@@ -13,6 +13,8 @@
 
 mod details;
 mod explore;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeSet;
 
