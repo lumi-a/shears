@@ -159,6 +159,22 @@ export function ItemDetailView(props: {
         {props.detail.id}{" "}
         <span class="detail-kind">{registryLabel(props.detail.registry)}</span>
       </h3>
+      <Show when={props.detail.class}>
+        {(javaClass) => (
+          <p>
+            <button
+              type="button"
+              class="link"
+              title="Search for entries of this class"
+              onClick={() =>
+                props.navigation.search(`{ class = "${javaClass()}" }`)
+              }
+            >
+              <span class="java-class">{javaClass()}</span>
+            </button>
+          </p>
+        )}
+      </Show>
       <Show when={props.detail.live !== null}>
         <p>
           <Liveness live={props.detail.live === true} needed="Needed" />

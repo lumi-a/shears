@@ -37,6 +37,8 @@ struct ItemDetail {
     id: String,
     /// The full name of its registry, e.g. `minecraft:fluid`.
     registry: String,
+    /// Its Java class, e.g. `net.minecraft.world.item.BlockItem`, if it's registered.
+    class: Option<String>,
     /// Every tag it has, sorted.
     tags: Vec<String>,
     /// Why it's required directly, if a rule requires it.
@@ -224,6 +226,7 @@ impl Session {
         let detail = ItemDetail {
             id: data.id().to_owned(),
             registry: self.graph.registry(data.registry()).to_owned(),
+            class: data.class().map(|class| self.graph.class(class).to_owned()),
             tags: data
                 .tags()
                 .iter()

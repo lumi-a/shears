@@ -15,6 +15,10 @@ id: string,
  */
 registry: string, 
 /**
+ * Its Java class, e.g. `net.minecraft.world.item.BlockItem`, if it's registered.
+ */
+class: string | null, 
+/**
  * Every tag it has, sorted.
  */
 tags: Array<string>, 

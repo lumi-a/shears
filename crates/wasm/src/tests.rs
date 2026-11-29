@@ -222,6 +222,7 @@ fn an_item_shows_its_tags_and_recipes_and_why_its_required() {
         json!({
             "id": "minecraft:oak_log",
             "registry": "minecraft:item",
+            "class": "net.minecraft.world.item.BlockItem",
             "tags": ["minecraft:logs"],
             "required": null,
             "live": null,
@@ -303,6 +304,12 @@ fn a_search_matches_text_selectors_or_both() {
     let text = parsed(session.search_json("plank", true, true, 10));
     let selector = parsed(session.search_json("{ tag = \"minecraft:logs\" }", true, true, 10));
     let limited = parsed(session.search_json("", true, false, 1));
+    let by_class = parsed(session.search_json(
+        "{ class = \"net.minecraft.world.item.Item\" }",
+        true,
+        true,
+        10,
+    ));
 
     assert_eq!(
         text,
@@ -324,6 +331,14 @@ fn a_search_matches_text_selectors_or_both() {
             "item_count": 1,
             "recipe_count": null,
             "links": {"total": 1, "shown": [item_link("minecraft:oak_log", None)]}
+        })
+    );
+    assert_eq!(
+        by_class,
+        json!({
+            "item_count": 1,
+            "recipe_count": null,
+            "links": {"total": 1, "shown": [item_link("minecraft:stick", None)]}
         })
     );
     assert_eq!(
