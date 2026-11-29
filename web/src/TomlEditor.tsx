@@ -74,8 +74,8 @@ const highlighting = HighlightStyle.define([
 
 const tomlLanguage = StreamLanguage.define(toml);
 
-// Matches an [[item-rule]] or [[recipe-rule]] header, with the kind.
-const RULE_HEADER = /^\s*\[\[\s*(item|recipe)-rule\s*\]\]/;
+// Matches an [[item]] or [[recipe]] header, with the kind.
+const RULE_HEADER = /^\s*\[\[\s*(item|recipe)\s*\]\]/;
 
 const ruleHeaders = {
   item: Decoration.line({ class: "cm-rule-header item" }),

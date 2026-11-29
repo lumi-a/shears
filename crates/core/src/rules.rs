@@ -8,7 +8,7 @@
 //! reason so that the report is easier to read.
 //!
 //! ```toml
-//! [[item-rule]]
+//! [[item]]
 //! reason = "oak boats are useful for travelling"
 //! filter = { id = "minecraft:oak_boat" }
 //! action = { required = true }
@@ -18,7 +18,7 @@
 //! field also supports regexes, if surrounded by slashes:
 //!
 //! ```toml
-//! [[item-rule]]
+//! [[item]]
 //! reason = "batteries are useful as inventory items and in battery buffers"
 //! filter = { mod = "gtceu", id = "/_battery$/" }
 //! action = { required = true }
@@ -32,7 +32,7 @@
 //! true, you can use \[square brackets\] (a TOML array) instead:
 //!
 //! ```toml
-//! [[item-rule]]
+//! [[item]]
 //! reason = "ores can be found underground"
 //! filter = [ { tag = "forge:raw_materials" }, { tag = "forge:ores" }]
 //! action = { world_source = true }
@@ -42,12 +42,12 @@
 //! are all obtainable by just mining blocks in-world.
 //!
 //! Similarly, we can perform actions on individual recipes. Every rule is either
-//! `[[item-rule]]` or `[[recipe-rule]]`. Depending on whether you're writing a recipe-rule or
-//! item-rule, different selectors and actions are available, and you will be warned about
+//! `[[item]]` or `[[recipe]]`. Depending on whether you're writing a recipe rule or an
+//! item rule, different selectors and actions are available, and you will be warned about
 //! invalid ones. Here is a recipe rule:
 //!
 //! ```toml
-//! [[recipe-rule]]
+//! [[recipe]]
 //! reason = "recycling pipes shouldn't ever be counted as a material source"
 //! filter = { type = "gtceu:macerator", id = "/macerate_.*_fluid_pipe$/" }
 //! action = { propagate = "drop" }
@@ -63,7 +63,7 @@
 //! not a useful source for a different output:
 //!
 //! ```toml
-//! [[recipe-rule]]
+//! [[recipe]]
 //! reason = "stone dust from ore grinding is junk"
 //! filter = { type = "gtceu:macerator", id = "/_ore_/" }
 //! apply_to_output = { id = "gtceu:stone_dust" }
@@ -80,7 +80,7 @@
 //! You can also filter recipes by what inputs / outputs they have. For instance:
 //!
 //! ```toml
-//! [[recipe-rule]]
+//! [[recipe]]
 //! reason = "the greenhouse recipes using fertilizer are always stronger"
 //! filter = { type = "gtceu:greenhouse", not = { has_input = { id = "gtceu:fertilizer" } } }
 //! action = { propagate = "drop" }
@@ -105,13 +105,13 @@
 //!
 //! ## Actions
 //!
-//! `[[item-rule]]`'s `action` may set any number of these:
+//! `[[item]]`'s `action` may set any number of these:
 //! - `required` (bool, default false): marks or unmarks the item as directly required.
 //! - `world_source` (bool, default false): marks or unmarks the item as obtainable from the
 //!   world, meaning it needs no recipe that produces it, because the player can just mine it
 //!   from the world.
 //!
-//! `[[recipe-rule]]`'s `action` may set:
+//! `[[recipe]]`'s `action` may set:
 //!
 //! - `propagate` (`true`, `"inert"`, or `"drop"`, default `true`): Consider a recipe, and
 //!   consider all its possible output items, with an arrow going from each output item to the
@@ -168,7 +168,7 @@ use selector::{Context, Selector, SelectorError};
 use crate::analysis::edges::{Cause, EdgeState, EdgeStates, NodeAttrs, RuleKind};
 use crate::model::{Graph, ItemIndex, RecipeIndex};
 
-/// What one `[[item-rule]]` does to every item its selector matches.
+/// What one `[[item]]` does to every item its selector matches.
 #[derive(Debug)]
 enum ItemAction {
     /// Marks or unmarks an item as required directly.
@@ -177,12 +177,12 @@ enum ItemAction {
     WorldSource(bool),
 }
 
-/// What one `[[recipe-rule]]` does to every recipe its selector matches.
+/// What one `[[recipe]]` does to every recipe its selector matches.
 #[derive(Debug)]
 enum RecipeAction {
     /// Sets every matching output edge's propagation state.
     ///
-    /// See `apply_to_output` on `[[recipe-rule]]` to narrow which outputs match, instead
+    /// See `apply_to_output` on `[[recipe]]` to narrow which outputs match, instead
     /// of matching all of them.
     Propagate(EdgeState),
 }
@@ -234,7 +234,7 @@ impl RecipeAction {
     }
 }
 
-/// An `[[item-rule]]`'s `action` table.
+/// An `[[item]]`'s `action` table.
 ///
 /// Every recognized key is optional and any number may be set at once.
 #[derive(Debug, Deserialize)]
@@ -261,7 +261,7 @@ impl RawItemAction {
     }
 }
 
-/// A `[[recipe-rule]]`'s `action` table.
+/// A `[[recipe]]`'s `action` table.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRecipeAction {
@@ -284,7 +284,7 @@ impl RawRecipeAction {
     }
 }
 
-/// One `[[item-rule]]` table. `filter` isn't resolved into a [`Selector`] yet and `action`
+/// One `[[item]]` table. `filter` isn't resolved into a [`Selector`] yet and `action`
 /// isn't turned into concrete actions yet.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -297,7 +297,7 @@ struct RawItemRule {
     action: RawItemAction,
 }
 
-/// One `[[recipe-rule]]` table, raw.
+/// One `[[recipe]]` table, raw.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRecipeRule {
@@ -312,19 +312,19 @@ struct RawRecipeRule {
     action: RawRecipeAction,
 }
 
-/// A `rules.toml` document's `[[item-rule]]` and `[[recipe-rule]]` entries.
+/// A `rules.toml` document's `[[item]]` and `[[recipe]]` entries.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDocument {
-    /// Every `[[item-rule]]` entry, in file order.
-    #[serde(rename = "item-rule", default)]
+    /// Every `[[item]]` entry, in file order.
+    #[serde(rename = "item", default)]
     item_rule: Vec<RawItemRule>,
-    /// Every `[[recipe-rule]]` entry, in file order.
-    #[serde(rename = "recipe-rule", default)]
+    /// Every `[[recipe]]` entry, in file order.
+    #[serde(rename = "recipe", default)]
     recipe_rule: Vec<RawRecipeRule>,
 }
 
-/// One `[[item-rule]]` entry, consisting of a selector, every action it sets on each match,
+/// One `[[item]]` entry, consisting of a selector, every action it sets on each match,
 /// and why it does so.
 #[derive(Debug)]
 struct ItemRule {
@@ -337,7 +337,7 @@ struct ItemRule {
     actions: Vec<ItemAction>,
 }
 
-/// One `[[recipe-rule]]` entry.
+/// One `[[recipe]]` entry.
 #[derive(Debug)]
 struct RecipeRule {
     /// The reason behind this rule.
@@ -391,15 +391,15 @@ fn for_each_matching_recipe(
     }
 }
 
-/// A `rules.toml` document's `[[item-rule]]` and `[[recipe-rule]]` entries, already parsed and
+/// A `rules.toml` document's `[[item]]` and `[[recipe]]` entries, already parsed and
 /// validated.
 ///
 /// See the [module docs](self) for example rule files.
 #[derive(Debug, Default)]
 pub struct RuleSet {
-    /// Every `[[item-rule]]` entry, in file order.
+    /// Every `[[item]]` entry, in file order.
     item_rules: Vec<ItemRule>,
-    /// Every `[[recipe-rule]]` entry, in file order.
+    /// Every `[[recipe]]` entry, in file order.
     recipe_rules: Vec<RecipeRule>,
     /// Human-readable warnings about things that parsed fine but are probably mistakes,
     /// e.g. an `action` table that sets nothing.
@@ -411,7 +411,7 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
-    /// Parses one rules file's `[[item-rule]]` and `[[recipe-rule]]` entries.
+    /// Parses one rules file's `[[item]]` and `[[recipe]]` entries.
     ///
     /// Either array may be omitted, meaning no rules of that kind. An `action` table
     /// may set any number of its rule kind's actions, including zero. An empty `action`
@@ -423,7 +423,7 @@ impl RuleSet {
     /// unrecognized key, or a value of the wrong TOML type.
     ///
     /// The error comes from [`serde_path_to_error`] and names the exact path to the
-    /// problem, e.g. `item-rule[3].action: unknown field` followed by the offending
+    /// problem, e.g. `item[3].action: unknown field` followed by the offending
     /// key's name. Also errors if a `propagate` value isn't `true`, `"inert"`, or
     /// `"drop"`, or if a selector uses a key invalid for its rule kind.
     #[inline]
@@ -441,13 +441,13 @@ impl RuleSet {
                 let actions = raw.action.into_actions();
                 if actions.is_empty() {
                     warnings.push(format!(
-                        "item-rule[{position}]'s action table is empty, this rule does nothing"
+                        "item[{position}]'s action table is empty, this rule does nothing"
                     ));
                 }
                 let selector =
                     selector::parse(&raw.filter, Context::Item).map_err(|cause| {
                         RuleError::InRule {
-                            array: "item-rule",
+                            array: "item",
                             position,
                             source: Box::new(RuleError::Selector(cause)),
                         }
@@ -465,23 +465,23 @@ impl RuleSet {
             .into_iter()
             .enumerate()
             .map(|(position, raw)| {
-                let actions = raw
-                    .action
-                    .into_actions()
-                    .map_err(|cause| RuleError::InRule {
-                        array: "recipe-rule",
-                        position,
-                        source: Box::new(cause),
-                    })?;
+                let actions =
+                    raw.action
+                        .into_actions()
+                        .map_err(|cause| RuleError::InRule {
+                            array: "recipe",
+                            position,
+                            source: Box::new(cause),
+                        })?;
                 if actions.is_empty() {
                     warnings.push(format!(
-                        "recipe-rule[{position}]'s action table is empty, this rule does nothing"
+                        "recipe[{position}]'s action table is empty, this rule does nothing"
                     ));
                 }
                 let selector =
                     selector::parse(&raw.filter, Context::Recipe).map_err(|cause| {
                         RuleError::InRule {
-                            array: "recipe-rule",
+                            array: "recipe",
                             position,
                             source: Box::new(RuleError::Selector(cause)),
                         }
@@ -491,7 +491,7 @@ impl RuleSet {
                     .map(|value| selector::parse(&value, Context::Item))
                     .transpose()
                     .map_err(|cause| RuleError::InRule {
-                        array: "recipe-rule",
+                        array: "recipe",
                         position,
                         source: Box::new(RuleError::Selector(cause)),
                     })?;
@@ -618,7 +618,7 @@ pub enum RuleError {
     /// type.
     ///
     /// Comes from [`serde_path_to_error`], so its `Display` already names the exact
-    /// path to the offending value, e.g. `item-rule[3].action: missing field` followed
+    /// path to the offending value, e.g. `item[3].action: missing field` followed
     /// by the missing field's name.
     #[error(transparent)]
     Deserialize(#[from] serde_path_to_error::Error<TomlError>),
@@ -633,12 +633,12 @@ pub enum RuleError {
     /// The selector itself was invalid.
     #[error(transparent)]
     Selector(#[from] SelectorError),
-    /// An error inside one `[[item-rule]]` or `[[recipe-rule]]` entry, found while
+    /// An error inside one `[[item]]` or `[[recipe]]` entry, found while
     /// validating its selector or its `propagate` value (after the document itself
     /// already deserialized successfully).
     #[error("{array}[{position}]: {source}")]
     InRule {
-        /// Which array this rule came from: `"item-rule"` or `"recipe-rule"`.
+        /// Which array this rule came from: `"item"` or `"recipe"`.
         array: &'static str,
         /// The rule's position within that array.
         position: usize,
@@ -681,7 +681,7 @@ mod tests {
         let (graph, _required) = parse("iron_pickaxe: 3 iron_ingot + 2 stick -> iron_pickaxe");
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "pickaxes are useful"
             filter = { id = "/_pickaxe$/" }
             action = { required = true }
@@ -710,7 +710,7 @@ mod tests {
         let (graph, _required) = parse("oak_planks: oak_log -> 4 oak_planks");
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "don't want this one after all"
             filter = { id = "oak_planks" }
             action = { required = false }
@@ -733,7 +733,7 @@ mod tests {
             parse("iron_ingot_from_smelting_iron_ore: iron_ore -> iron_ingot");
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "ores spawn in the world"
             filter = { id = "/_ore$/" }
             action = { world_source = true }
@@ -755,7 +755,7 @@ mod tests {
             parse("iron_ingot_from_smelting_iron_ore: iron_ore -> iron_ingot");
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "ores are both required and world-sourced"
             filter = { id = "/_ore$/" }
             action = { required = true, world_source = true }
@@ -776,7 +776,7 @@ mod tests {
         let (graph, _required) = parse("oak_planks: oak_log -> 4 oak_planks");
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "oops, forgot to fill this in"
             filter = { id = "oak_planks" }
             action = {}
@@ -797,7 +797,7 @@ mod tests {
             .warnings()
             .first()
             .expect("exactly one warning")
-            .contains("item-rule[0]"));
+            .contains("item[0]"));
     }
 
     #[test]
@@ -809,7 +809,7 @@ mod tests {
         );
         let rules = RuleSet::parse(
             r#"
-            [[recipe-rule]]
+            [[recipe]]
             reason = "recycling, drop it"
             filter = { id = "gtceu:arc_furnace/arc_max_electric_pump" }
             action = { propagate = "drop" }
@@ -834,7 +834,7 @@ mod tests {
         );
         let rules = RuleSet::parse(
             r#"
-            [[recipe-rule]]
+            [[recipe]]
             reason = "stone dust from the macerator is junk, but keep the crushed ore"
             filter = { id = "gtceu:macerator/macerate_iron_ore_to_crushed_ore" }
             apply_to_output = { id = "gtceu:stone_dust" }
@@ -866,7 +866,7 @@ mod tests {
     fn apply_to_output_on_item_rule_is_unknown() {
         let result = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "nonsense"
             filter = { id = "x" }
             apply_to_output = { id = "y" }
@@ -874,10 +874,10 @@ mod tests {
             "#,
         );
 
-        let error = result.expect_err("apply_to_output isn't a recognized item-rule field");
+        let error = result.expect_err("apply_to_output isn't a recognized item rule field");
         let message = error.to_string();
         assert!(
-            message.contains("item-rule[0]") && message.contains("apply_to_output"),
+            message.contains("item[0]") && message.contains("apply_to_output"),
             "expected the entry's path and the offending key, got: {message}"
         );
     }
@@ -887,12 +887,12 @@ mod tests {
         let (graph, _required) = parse("oak_planks: oak_log -> 4 oak_planks");
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "preset: all planks are required"
             filter = { id = "/_planks$/" }
             action = { required = true }
 
-            [[item-rule]]
+            [[item]]
             reason = "local: actually, not this one"
             filter = { id = "oak_planks" }
             action = { required = false }
@@ -914,7 +914,7 @@ mod tests {
     fn missing_reason_is_an_error() {
         let result = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             filter = { id = "x" }
             action = { required = true }
             "#,
@@ -923,7 +923,7 @@ mod tests {
         let error = result.expect_err("rule 0 is missing `reason`");
         let message = error.to_string();
         assert!(
-            message.contains("item-rule[0]") && message.contains("reason"),
+            message.contains("item[0]") && message.contains("reason"),
             "expected the entry's path and the missing field's name, got: {message}"
         );
     }
@@ -932,17 +932,17 @@ mod tests {
     fn a_recipe_action_under_item_rule_is_unknown() {
         let result = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "nonsense"
             filter = { id = "x" }
             action = { propagate = "drop" }
             "#,
         );
 
-        let error = result.expect_err("propagate isn't a recognized item-rule action");
+        let error = result.expect_err("propagate isn't a recognized item rule action");
         let message = error.to_string();
         assert!(
-            message.contains("item-rule[0]") && message.contains("propagate"),
+            message.contains("item[0]") && message.contains("propagate"),
             "expected the entry's path and the offending key, got: {message}"
         );
     }
@@ -951,7 +951,7 @@ mod tests {
     fn a_selector_invalid_for_its_rule_kind_is_an_error() {
         let result = RuleSet::parse(
             r#"
-            [[recipe-rule]]
+            [[recipe]]
             reason = "tag doesn't apply to a recipe-targeting rule"
             filter = { tag = "forge:tools" }
             action = { propagate = "drop" }
@@ -961,7 +961,7 @@ mod tests {
         let error = result.expect_err("tag doesn't apply to a Context::Recipe selector");
         assert!(matches!(
             error,
-            RuleError::InRule { array: "recipe-rule", position: 0, source } if matches!(
+            RuleError::InRule { array: "recipe", position: 0, source } if matches!(
                 *source,
                 RuleError::Selector(SelectorError::WrongContext {
                     key: "tag",
@@ -976,49 +976,49 @@ mod tests {
         let cases = [
             (
                 r#"
-                [[item-rule]]
+                [[item]]
                 reason = ""
                 filter = { colour = "red" }
                 action.required = true
                 "#,
-                "item-rule[0]: unknown selector key `colour`",
+                "item[0]: unknown selector key `colour`",
             ),
             (
                 r#"
-                [[item-rule]]
+                [[item]]
                 reason = ""
                 filter = 5
                 action.required = true
                 "#,
-                "item-rule[0]: `<selector>` should be a table, an array, or a string",
+                "item[0]: `<selector>` should be a table, an array, or a string",
             ),
             (
                 r#"
-                [[recipe-rule]]
+                [[recipe]]
                 reason = ""
                 filter = { id = "minecraft:stick" }
                 action.propagate = false
                 "#,
-                "recipe-rule[0]: `propagate` should be true, \"inert\", or \"drop\"",
+                "recipe[0]: `propagate` should be true, \"inert\", or \"drop\"",
             ),
             (
                 r#"
-                [[recipe-rule]]
+                [[recipe]]
                 reason = ""
                 filter = { id = "minecraft:stick" }
                 apply_to_output = { type = "minecraft:crafting_shaped" }
                 action.propagate = "inert"
                 "#,
-                "recipe-rule[0]: `type` doesn't apply to an item",
+                "recipe[0]: `type` doesn't apply to an item",
             ),
             (
                 r#"
-                [[recipe-rule]]
+                [[recipe]]
                 reason = ""
                 filter = { id = "/(/" }
                 action.propagate = "inert"
                 "#,
-                "recipe-rule[0]: invalid regex /(/: Parsing error at position 1: Opening parenthesis without closing parenthesis",
+                "recipe[0]: invalid regex /(/: Parsing error at position 1: Opening parenthesis without closing parenthesis",
             ),
         ];
 
@@ -1032,6 +1032,28 @@ mod tests {
             .collect();
 
         assert_eq!(errors, cases.map(|(_, error)| error),);
+    }
+
+    /// The tables were called `[[item-rule]]` and `[[recipe-rule]]` once, so a rules file
+    /// from back then should fail rather than silently do nothing.
+    #[test]
+    fn a_table_under_its_old_name_is_an_error() {
+        let error = RuleSet::parse(
+            r#"
+            [[item-rule]]
+            reason = ""
+            filter = { id = "minecraft:stick" }
+            action.required = true
+            "#,
+        )
+        .expect_err("an unknown table");
+
+        assert!(
+            error
+                .to_string()
+                .contains("unknown field `item-rule`, expected `item` or `recipe`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1053,12 +1075,12 @@ mod tests {
     fn reason_looks_up_by_kind_and_position() {
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "batteries are useful"
             filter = { id = "x" }
             action = { required = true }
 
-            [[recipe-rule]]
+            [[recipe]]
             reason = "recycling shouldn't keep anything else required"
             filter = { id = "y" }
             action = { propagate = "drop" }
@@ -1074,11 +1096,11 @@ mod tests {
             rules.reason(RuleKind::Recipe, 0),
             Some("recycling shouldn't keep anything else required")
         );
-        assert_eq!(rules.reason(RuleKind::Item, 1), None, "no such item-rule");
+        assert_eq!(rules.reason(RuleKind::Item, 1), None, "no such item rule");
         assert_eq!(
             rules.reason(RuleKind::Recipe, 1),
             None,
-            "no such recipe-rule"
+            "no such recipe rule"
         );
     }
 }

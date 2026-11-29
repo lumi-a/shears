@@ -66,7 +66,7 @@ mod tests {
         let graph = write("summary-graph.json", &graph_json());
         let rules = write(
             "summary-rules.toml",
-            "[[item-rule]]\nreason = \"sticks\"\nfilter = { id = \"minecraft:stick\" }\naction.required = true\n\n[[item-rule]]\nreason = \"nothing\"\nfilter = { id = \"minecraft:dirt\" }\naction = {}\n",
+            "[[item]]\nreason = \"sticks\"\nfilter = { id = \"minecraft:stick\" }\naction.required = true\n\n[[item]]\nreason = \"nothing\"\nfilter = { id = \"minecraft:dirt\" }\naction = {}\n",
         );
 
         let output = shears(&[&graph, &"--rules".into(), &rules]);
@@ -76,7 +76,7 @@ mod tests {
             texts(&output),
             (
                 format!(
-                    "3 items, 1 recipes\n1 required directly, 2 transitively required (1 recipes propagate)\n1 warning(s):\n  {}: item-rule[1]'s action table is empty, this rule does nothing\n",
+                    "3 items, 1 recipes\n1 required directly, 2 transitively required (1 recipes propagate)\n1 warning(s):\n  {}: item[1]'s action table is empty, this rule does nothing\n",
                     rules.display()
                 ),
                 String::new()
@@ -89,7 +89,7 @@ mod tests {
         let graph = write("invalid-rules-graph.json", &graph_json());
         let rules = write(
             "invalid-rules.toml",
-            "[[item-rule]]\nreason = \"\"\nfilter = 5\n",
+            "[[item]]\nreason = \"\"\nfilter = 5\n",
         );
 
         let output = shears(&[&graph, &"--rules".into(), &rules]);

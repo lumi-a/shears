@@ -32,12 +32,12 @@ mod support;
 
 /// A small rule file whose required items reach about half of Monifactory's items.
 const RULES_TOML: &str = r#"
-[[item-rule]]
+[[item]]
 reason = "benchmark: every ingot"
 filter = { id = "/.*:.*_ingot/" }
 action = { required = true }
 
-[[item-rule]]
+[[item]]
 reason = "benchmark: some tools"
 filter = { id = "/gtceu:.*_(wrench|hammer|file|saw)/" }
 action = { required = true }

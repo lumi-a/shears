@@ -120,7 +120,7 @@ mod tests {
         );
         let rules = RuleSet::parse(
             r#"
-            [[item-rule]]
+            [[item]]
             reason = "players mine with it"
             filter = { id = "iron_pickaxe" }
             action = { required = true }

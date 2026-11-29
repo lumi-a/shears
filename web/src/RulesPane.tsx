@@ -6,7 +6,7 @@ const TABS: Tab[] = ["rules.toml", "parsing.toml"];
 
 const RULES_PLACEHOLDER = `# Which items are needed. For example:
 #
-# [[item-rule]]
+# [[item]]
 # reason = "the pack's goal"
 # filter = { id = "gtceu:creative_chest" }
 # action = { required = true }`;

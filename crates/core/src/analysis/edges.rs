@@ -54,7 +54,7 @@ pub enum Cause {
     /// A rule from `rules.toml`.
     ///
     /// `file`, `kind` and `index` locate which rule, for `explain::why`. `rules.toml`
-    /// has two separate arrays (`[[item-rule]]`, `[[recipe-rule]]`), so `index` alone
+    /// has two separate arrays (`[[item]]`, `[[recipe]]`), so `index` alone
     /// (a position within just one of those arrays) is ambiguous without `kind`.
     Rule {
         /// Which rules file, in load order (presets first, then local).
@@ -73,9 +73,9 @@ pub enum Cause {
 /// maybe not.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuleKind {
-    /// From an item-targeting rule (`[[item-rule]]`).
+    /// From an item-targeting rule (`[[item]]`).
     Item,
-    /// From a recipe-targeting rule (`[[recipe-rule]]`).
+    /// From a recipe-targeting rule (`[[recipe]]`).
     Recipe,
 }
 

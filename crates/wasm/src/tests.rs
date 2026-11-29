@@ -7,7 +7,7 @@ use crate::{Error, Session};
 
 /// Requires sticks, which need planks, which need logs.
 const STICK_RULES: &str = r#"
-[[item-rule]]
+[[item]]
 reason = "sticks are useful"
 filter = { id = "minecraft:stick" }
 action.required = true
@@ -112,7 +112,7 @@ fn analyzing_again_diffs_against_the_previous_analysis() {
 
     let first = parsed(session.analyze_json(STICK_RULES));
     let second = parsed(session.analyze_json(&format!(
-        "{STICK_RULES}\n[[item-rule]]\nreason = \"\"\nfilter = {{ id = \"minecraft:dirt\" }}\naction.required = true"
+        "{STICK_RULES}\n[[item]]\nreason = \"\"\nfilter = {{ id = \"minecraft:dirt\" }}\naction.required = true"
     )));
 
     assert_eq!(
@@ -148,7 +148,7 @@ fn invalid_rules_are_an_error_and_keep_the_previous_analysis() {
     analyze(&mut session, STICK_RULES);
 
     let error = session
-        .analyze_json("[[item-rule]]\nfilter = 5")
+        .analyze_json("[[item]]\nfilter = 5")
         .expect_err("invalid rules");
     let next = parsed(session.analyze_json(""));
 
