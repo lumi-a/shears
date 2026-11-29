@@ -1,14 +1,13 @@
+//! Applying to only recipes: `type`, `has_input`, `has_output`.
 //! KubeJS-style recipe-filter selectors.
 //!
 //! - Object = AND
 //! - Array = OR
 //! - `not` = negation
 //!
-//! Applying to both items and recipes: `id`, `mod`.
-//!
-//! Applying to only items: `registry`, `tag`.
-//!
-//! Applying to only recipes: `type`, `has_input`, `has_output`.
+//! Applying to both items and recipes: `id`, `mod`.\
+//! Applying to only recipes: `type`, `has_input`, `has_output`.\
+//! Applying to only items: `registry`, `tag`, `class`.
 //!
 //! `has_input` and `has_output`'s nested selector can also use `is_catalyst` alongside the
 //! item keys above.
@@ -26,11 +25,14 @@
 //! # has_input and has_output take a nested selector, either of which can also
 //! # use is_catalyst.
 //! filter = { has_output = { tag = "forge:dusts/rare_earth" } }
+//! filter = { type = "gtceu:extruder", has_input = { id = "gtceu:wire_extruder_mold", is_catalyst = true } }
 //!
 //! # Match for an item's registry. `id` alone matches an id in every registry,
 //! # so this is the recipes making mekanism:hydrogen the fluid, not hydrogen the gas.
 //! filter = { has_output = { registry = "minecraft:fluid", id = "mekanism:hydrogen" } }
-//! filter = { type = "gtceu:extruder", has_input = { id = "gtceu:wire_extruder_mold", is_catalyst = true } }
+//!
+//! # Match an item's Java class. This is all the recipes making a flowing fluid.
+//! filter = { has_output = { class = '/\$Flowing$/' } }
 //! ```
 
 use fancy_regex::Regex;
@@ -184,6 +186,9 @@ pub enum Selector {
     Registry(Pattern),
     /// Matches if any of an item's tags matches.
     Tag(Pattern),
+    /// Matches an item's Java class, e.g. `net.minecraft.world.item.BlockItem`. Never
+    /// matches an item without one. Item-only.
+    Class(Pattern),
     /// Matches if any input slot has a member matching the nested [`Context::Slot`]
     /// selector, which can also use `is_catalyst`. Recipe-only.
     Input(Box<Self>),
@@ -274,6 +279,12 @@ fn parse_clause(
                 .and_then(Pattern::parse)
                 .map(Selector::Tag)
         }
+        "class" => {
+            applies("class", &[Context::Item, Context::Slot])?;
+            string_value(value, "class")
+                .and_then(Pattern::parse)
+                .map(Selector::Class)
+        }
         "has_input" => {
             applies("has_input", &[Context::Recipe])?;
             parse(value, Context::Slot).map(|inner| Selector::Input(Box::new(inner)))
@@ -346,6 +357,9 @@ pub fn matches_item(selector: &Selector, graph: &Graph, item: ItemIndex) -> bool
             .tags()
             .iter()
             .any(|&tag| pattern.matches(graph.tag(tag).id())),
+        Selector::Class(pattern) => subject
+            .class()
+            .is_some_and(|class| pattern.matches(graph.class(class))),
         Selector::Type(_)
         | Selector::Input(_)
         | Selector::Output(_)
@@ -360,8 +374,9 @@ pub fn matches_item(selector: &Selector, graph: &Graph, item: ItemIndex) -> bool
 /// # Panics
 ///
 /// If `recipe` is out of bounds for `graph`, or `recipe`'s type index is out of bounds for
-/// `graph.recipe_types()`. [`parse`] never constructs the item-only `registry` and `tag` keys
-/// or `is_catalyst` for [`Context::Recipe`], so those arms are unreachable by construction.
+/// `graph.recipe_types()`. [`parse`] never constructs the item-only `registry`, `tag` and
+/// `class` keys or `is_catalyst` for [`Context::Recipe`], so those arms are unreachable by
+/// construction.
 #[inline]
 #[must_use]
 #[expect(
@@ -381,7 +396,7 @@ pub fn matches_recipe(selector: &Selector, graph: &Graph, recipe: RecipeIndex) -
         Selector::Id(pattern) => pattern.matches(subject.id()),
         Selector::Mod(pattern) => pattern.matches(namespace_of(subject.id())),
         Selector::Type(pattern) => pattern.matches(graph.recipe_type(subject.rtype())),
-        Selector::Registry(_) | Selector::Tag(_) => {
+        Selector::Registry(_) | Selector::Tag(_) | Selector::Class(_) => {
             unreachable!("parse() only builds these for Context::Item or Context::Slot")
         }
         Selector::Input(inner) => subject.inputs().iter().any(|slot| {
@@ -428,9 +443,11 @@ fn matches_slot_member(
             .any(|clause| matches_slot_member(clause, graph, chance, member)),
         Selector::Not(inner) => !matches_slot_member(inner, graph, chance, member),
         Selector::IsCatalyst(expected) => is_catalyst(chance) == *expected,
-        Selector::Id(_) | Selector::Mod(_) | Selector::Registry(_) | Selector::Tag(_) => {
-            matches_item(selector, graph, member)
-        }
+        Selector::Id(_)
+        | Selector::Mod(_)
+        | Selector::Registry(_)
+        | Selector::Tag(_)
+        | Selector::Class(_) => matches_item(selector, graph, member),
         Selector::Type(_) | Selector::Input(_) | Selector::Output(_) => {
             unreachable!("parse() only builds these for Context::Recipe")
         }
@@ -485,6 +502,7 @@ fn collect_ids_in_any_registry<'selector>(
         | Selector::Type(_)
         | Selector::Registry(_)
         | Selector::Tag(_)
+        | Selector::Class(_)
         | Selector::IsCatalyst(_) => {}
     }
 }
@@ -501,8 +519,8 @@ mod tests {
     use super::{matches_item, matches_recipe, parse, Context, Selector, SelectorError};
     use crate::graph_dsl::{item, parse as parse_graph, recipe};
     use crate::model::{
-        Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,
-        TagIndex,
+        ClassIndex, Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex,
+        Slot, Tag, TagIndex,
     };
 
     fn selector(toml: &str, context: Context) -> Selector {
@@ -814,6 +832,77 @@ mod tests {
 
         assert!(matches_item(&select, &graph, ItemIndex::new(0)));
         assert!(matches_item(&select, &graph, ItemIndex::new(1)));
+    }
+
+    /// Water and its flowing twin with their classes, and an entry without one.
+    fn water_graph() -> Graph {
+        let entry = |id: &str, class: Option<u32>| {
+            Item::new(
+                id.to_owned(),
+                RegistryIndex::new(0),
+                class.map(ClassIndex::new),
+                BTreeSet::new(),
+            )
+        };
+        Graph::new(
+            3,
+            vec!["minecraft:fluid".to_owned()],
+            vec![
+                entry("minecraft:flowing_water", Some(0)),
+                entry("minecraft:unregistered", None),
+                entry("minecraft:water", Some(1)),
+            ],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![
+                "net.minecraft.world.level.material.WaterFluid$Flowing".to_owned(),
+                "net.minecraft.world.level.material.WaterFluid$Source".to_owned(),
+            ],
+        )
+    }
+
+    #[test]
+    fn class_matches_an_items_own_class() {
+        let graph = water_graph();
+        let exact = selector(
+            r#"filter = { class = "net.minecraft.world.level.material.WaterFluid$Source" }"#,
+            Context::Item,
+        );
+        let flowing = selector(r"filter = { class = '/\$Flowing$/' }", Context::Item);
+        let any = selector(r#"filter = { class = "//" }"#, Context::Item);
+
+        let matched = |select: &Selector| -> Vec<&str> {
+            graph
+                .item_indices()
+                .filter(|&item| matches_item(select, &graph, item))
+                .map(|item| graph.item(item).id())
+                .collect()
+        };
+        assert_eq!(matched(&exact), ["minecraft:water"]);
+        assert_eq!(matched(&flowing), ["minecraft:flowing_water"]);
+        assert_eq!(
+            matched(&any),
+            ["minecraft:flowing_water", "minecraft:water"],
+            "an entry without a class matches no class"
+        );
+    }
+
+    #[test]
+    fn class_on_a_recipe_selector_is_an_error() {
+        let value: toml::Value =
+            toml::from_str(r#"filter = { class = "net.minecraft.world.item.Item" }"#)
+                .expect("valid TOML");
+        let error = parse(value.get("filter").expect("filter key"), Context::Recipe)
+            .expect_err("class doesn't apply to a recipe selector");
+
+        assert!(matches!(
+            error,
+            SelectorError::WrongContext {
+                key: "class",
+                context: Context::Recipe
+            }
+        ));
     }
 
     #[test]
