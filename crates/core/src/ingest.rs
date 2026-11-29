@@ -235,15 +235,45 @@ impl Resolver<'_> {
 
     /// The full name of the registry at `registry`.
     fn registry_name(&self, registry: RegistryIndex) -> &str {
-        self.registries
-            .get(registry.index())
-            .map_or("<unknown registry>", String::as_str)
+        registry_name(self.registries, registry)
     }
 
     /// The index into [`Graph::tags`] of `registry`'s tag `id`, if it has one.
     fn tag_position(&self, registry: RegistryIndex, id: &str) -> Option<TagIndex> {
         self.tag_index.get(registry.index())?.get(id).copied()
     }
+}
+
+/// Every registry index from the first one up, to pair with a list of registries.
+fn registry_indices() -> impl Iterator<Item = RegistryIndex> {
+    (0..).map(RegistryIndex::from_position)
+}
+
+/// The full name of the registry at `registry` in `registries`. A placeholder if it's out of
+/// bounds, which it isn't for an index made from that same list.
+fn registry_name(registries: &[String], registry: RegistryIndex) -> &str {
+    registries
+        .get(registry.index())
+        .map_or("<unknown registry>", String::as_str)
+}
+
+/// A file of an export, for tests.
+#[cfg(test)]
+fn raw_file(path: &str, bytes: &[u8]) -> RawFile {
+    RawFile {
+        path: path.to_owned(),
+        bytes: bytes.to_vec(),
+    }
+}
+
+/// Every diagnostic in `report` as what it's about and its message, for tests to compare.
+#[cfg(test)]
+fn diagnostics_of(report: &ParseReport) -> Vec<(&About, &str)> {
+    report
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (&diagnostic.about, diagnostic.message.as_str()))
+        .collect()
 }
 
 /// Interns every item/fluid id referenced while parsing a recipe (directly, or via a tag's
@@ -298,11 +328,8 @@ pub fn ingest(
         .collect::<BTreeSet<String>>()
         .into_iter()
         .collect();
-    let registry_index: BTreeMap<String, RegistryIndex> = registries
-        .iter()
-        .cloned()
-        .zip((0..).map(RegistryIndex::from_position))
-        .collect();
+    let registry_index: BTreeMap<String, RegistryIndex> =
+        registries.iter().cloned().zip(registry_indices()).collect();
     let item_registry = registry_index
         .get(ITEM_REGISTRY)
         .copied()
@@ -342,7 +369,7 @@ pub fn ingest(
 
     let registered = contents
         .iter()
-        .zip((0..).map(RegistryIndex::from_position))
+        .zip(registry_indices())
         .flat_map(|(registry, index)| {
             registry.keys.iter().map(move |key| (key.clone(), index))
         });
@@ -489,7 +516,7 @@ fn build_items(
     report.registered_but_unreferenced = contents
         .iter()
         .zip(registries)
-        .zip((0..).map(RegistryIndex::from_position))
+        .zip(registry_indices())
         .flat_map(|((registry, name), index)| {
             registry
                 .keys
@@ -525,11 +552,8 @@ fn build_items(
                 .get(registry.index())
                 .is_some_and(|registry_contents| registry_contents.keys.contains(key));
             if !registered && !key.contains('{') {
-                let name = registries
-                    .get(registry.index())
-                    .map_or("<unknown registry>", String::as_str);
                 report.fail(
-                    About::item(name, key),
+                    About::item(registry_name(registries, *registry), key),
                     "referenced by a recipe, but not registered",
                 );
             }
@@ -714,11 +738,7 @@ impl Default for PlainResolverParts {
     fn default() -> Self {
         let registries = vec!["minecraft:fluid".to_owned(), "minecraft:item".to_owned()];
         Self {
-            registry_index: registries
-                .iter()
-                .cloned()
-                .zip((0..).map(RegistryIndex::from_position))
-                .collect(),
+            registry_index: registries.iter().cloned().zip(registry_indices()).collect(),
             interner: RefCell::new(ItemInterner::new(registries.len())),
             tag_index: vec![BTreeMap::new(); registries.len()],
             tag_members: Vec::new(),
@@ -739,8 +759,8 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        About, DEFAULT_SHAPES_TOML, Entry, ParseReport, PlainResolverParts, RawFile,
-        RegistryContents, build_items, ingest, recipe_id_from_path, recipe_path,
+        About, DEFAULT_SHAPES_TOML, Entry, ParseReport, PlainResolverParts, RegistryContents,
+        build_items, diagnostics_of, ingest, raw_file, recipe_id_from_path, recipe_path,
         resolve_output_id, with_namespace,
     };
     use crate::model::{ItemIndex, RegistryIndex};
@@ -873,13 +893,8 @@ mod tests {
         );
 
         assert_eq!(items.len(), 1, "it still gets an entry, just a flagged one");
-        let diagnostics: Vec<(&About, &str)> = report
-            .diagnostics
-            .iter()
-            .map(|diagnostic| (&diagnostic.about, diagnostic.message.as_str()))
-            .collect();
         assert_eq!(
-            diagnostics,
+            diagnostics_of(&report),
             [(
                 &About::item("minecraft:fluid", "minecraft:made_up_item"),
                 "referenced by a recipe, but not registered"
@@ -959,17 +974,14 @@ mod tests {
     #[test]
     fn real_items_sort_correctly_alongside_a_synthetic_id_discovered_elsewhere() {
         let files = [
-            RawFile {
-                path: "registries/item.json".to_owned(),
-                bytes: br#"{"minecraft:dirt": "c", "minecraft:zombie_head": "c"}"#.to_vec(),
-            },
-            RawFile {
-                path: "registries/fluid.json".to_owned(),
-                bytes: b"{}".to_vec(),
-            },
-            RawFile {
-                path: "recipes/gtceu/macerator/nbt_tool.json".to_owned(),
-                bytes: br#"{
+            raw_file(
+                "registries/item.json",
+                br#"{"minecraft:dirt": "c", "minecraft:zombie_head": "c"}"#,
+            ),
+            raw_file("registries/fluid.json", b"{}"),
+            raw_file(
+                "recipes/gtceu/macerator/nbt_tool.json",
+                br#"{
                     "type": "gtceu:macerator",
                     "duration": 100,
                     "tickInputs": {"eu_per_tick": [{"content": 8}]},
@@ -982,18 +994,16 @@ mod tests {
                         }}}
                     ]},
                     "outputs": {}
-                }"#
-                .to_vec(),
-            },
-            RawFile {
-                path: "recipes/minecraft/zombie_head_from_dirt.json".to_owned(),
-                bytes: br#"{
+                }"#,
+            ),
+            raw_file(
+                "recipes/minecraft/zombie_head_from_dirt.json",
+                br#"{
                     "type": "minecraft:crafting_shapeless",
                     "ingredients": [{"item": "minecraft:dirt"}],
                     "result": {"item": "minecraft:zombie_head"}
-                }"#
-                .to_vec(),
-            },
+                }"#,
+            ),
         ];
 
         let (graph, report) =
@@ -1048,31 +1058,27 @@ mod tests {
     #[test]
     fn a_member_of_an_unused_tag_is_still_reported_as_registered_but_unreferenced() {
         let files = [
-            RawFile {
-                path: "registries/item.json".to_owned(),
-                bytes: br#"{"minecraft:dirt": "c", "minecraft:stone": "c", "minecraft:planks": "c"}"#.to_vec(),
-            },
-            RawFile {
-                path: "registries/fluid.json".to_owned(),
-                bytes: b"{}".to_vec(),
-            },
-            RawFile {
-                path: "tags/minecraft/item/forge/dirts.json".to_owned(),
-                bytes: br#"["minecraft:dirt"]"#.to_vec(),
-            },
-            RawFile {
-                path: "tags/minecraft/item/forge/stones.json".to_owned(),
-                bytes: br#"["minecraft:stone"]"#.to_vec(),
-            },
-            RawFile {
-                path: "recipes/minecraft/planks_from_dirt.json".to_owned(),
-                bytes: br#"{
+            raw_file(
+                "registries/item.json",
+                br#"{"minecraft:dirt": "c", "minecraft:stone": "c", "minecraft:planks": "c"}"#,
+            ),
+            raw_file("registries/fluid.json", b"{}"),
+            raw_file(
+                "tags/minecraft/item/forge/dirts.json",
+                br#"["minecraft:dirt"]"#,
+            ),
+            raw_file(
+                "tags/minecraft/item/forge/stones.json",
+                br#"["minecraft:stone"]"#,
+            ),
+            raw_file(
+                "recipes/minecraft/planks_from_dirt.json",
+                br#"{
                     "type": "minecraft:crafting_shapeless",
                     "ingredients": [{"tag": "forge:dirts"}],
                     "result": {"item": "minecraft:planks"}
-                }"#
-                .to_vec(),
-            },
+                }"#,
+            ),
         ];
 
         let (_graph, report) =
@@ -1094,17 +1100,9 @@ mod tests {
     #[test]
     fn a_fluid_and_an_item_of_the_same_id_ingest_as_two_items() {
         let files = [
-            RawFile {
-                path: "registries/item.json".to_owned(),
-                bytes: br#"{"gtceu:silicon": "c"}"#.to_vec(),
-            },
-            RawFile {
-                path: "registries/fluid.json".to_owned(),
-                bytes: br#"{"gtceu:silicon": "c"}"#.to_vec(),
-            },
-            RawFile {
-                path: "recipes/gtceu/extractor/silicon.json".to_owned(),
-                bytes: br#"{
+            raw_file("registries/item.json", br#"{"gtceu:silicon": "c"}"#),
+            raw_file("registries/fluid.json", br#"{"gtceu:silicon": "c"}"#),
+            raw_file("recipes/gtceu/extractor/silicon.json", br#"{
                     "type": "gtceu:extractor",
                     "duration": 100,
                     "inputs": {"item": [
@@ -1113,9 +1111,7 @@ mod tests {
                     "outputs": {"fluid": [
                         {"content": {"amount": 144, "value": [{"fluid": "gtceu:silicon"}]}}
                     ]}
-                }"#
-                .to_vec(),
-            },
+                }"#),
         ];
 
         let (graph, report) =

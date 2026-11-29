@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{RecipeDraft, with_namespace};
+use super::{RecipeDraft, registry_indices, with_namespace};
 use crate::model::{ItemIndex, Output, RegistryIndex, Slot, TagIndex};
 
 /// A plain registered id and a synthetic one (folded from a base id and an NBT string or
@@ -72,10 +72,9 @@ impl ItemInterner {
 
     /// Every interned id with its registry's index and provisional index.
     fn entries(&self) -> impl Iterator<Item = (RegistryIndex, &str, ItemIndex)> {
-        let registries = (0..).map(RegistryIndex::from_position);
         self.by_key
             .iter()
-            .zip(registries)
+            .zip(registry_indices())
             .flat_map(|(ids, registry)| {
                 ids.iter()
                     .map(move |(key, &index)| (registry, key.as_str(), index))

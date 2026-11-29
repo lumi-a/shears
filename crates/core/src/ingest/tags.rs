@@ -5,8 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{About, ItemInterner, ParseReport, RawFile, RegistryContents, with_namespace};
-use crate::model::{ItemIndex, RegistryIndex, Tag};
+use super::{
+    About, ItemInterner, ParseReport, RawFile, RegistryContents, registry_indices,
+    with_namespace,
+};
+use crate::model::{ItemIndex, Tag};
 
 /// The path of `registry`'s file in the export, e.g. `registries/fluid.json` for
 /// `minecraft:fluid` and `registries/gas.json` for `mekanism:gas`.
@@ -221,8 +224,9 @@ pub(super) fn resolve_all_tags(
     let mut tags = Vec::new();
     let mut tag_members = Vec::new();
 
-    let indices = (0..).map(RegistryIndex::from_position);
-    for ((registry, name), registry_contents) in indices.zip(registries).zip(contents) {
+    for ((registry, name), registry_contents) in
+        registry_indices().zip(registries).zip(contents)
+    {
         let mut resolved = BTreeMap::new();
         for tag_id in registry_contents.raw_tags.keys() {
             let mut visiting = BTreeSet::new();
@@ -265,15 +269,10 @@ mod tests {
         parse_tag_members, read_registries_and_tags, registry_file, resolve_all_tags,
         tag_folder, tag_id_from_path,
     };
-    use crate::ingest::{About, ItemInterner, ParseReport, RawFile, RegistryContents};
+    use crate::ingest::{
+        About, ItemInterner, ParseReport, RegistryContents, diagnostics_of, raw_file,
+    };
     use crate::model::{RegistryIndex, Tag};
-
-    fn file(path: &str, bytes: &[u8]) -> RawFile {
-        RawFile {
-            path: path.to_owned(),
-            bytes: bytes.to_vec(),
-        }
-    }
 
     /// The registries the next tests resolve tags in.
     fn item_registry() -> Vec<String> {
@@ -322,13 +321,13 @@ mod tests {
     #[test]
     fn an_item_tag_and_a_fluid_tag_of_the_same_name_stay_apart() {
         let files = [
-            file("registries/item.json", br#"{"ae2:silicon": "c"}"#),
-            file("registries/fluid.json", br#"{"gtceu:silicon": "c"}"#),
-            file(
+            raw_file("registries/item.json", br#"{"ae2:silicon": "c"}"#),
+            raw_file("registries/fluid.json", br#"{"gtceu:silicon": "c"}"#),
+            raw_file(
                 "tags/minecraft/item/forge/silicon.json",
                 br#"["ae2:silicon"]"#,
             ),
-            file(
+            raw_file(
                 "tags/minecraft/fluid/forge/silicon.json",
                 br#"["gtceu:silicon"]"#,
             ),
@@ -363,13 +362,13 @@ mod tests {
     #[test]
     fn a_modded_registry_reads_its_file_and_tags() {
         let files = [
-            file("registries/gas.json", br#"{"mekanism:water_vapor": "c"}"#),
-            file(
+            raw_file("registries/gas.json", br#"{"mekanism:water_vapor": "c"}"#),
+            raw_file(
                 "tags/mekanism/gas/mekanism/water_vapor.json",
                 br#"["mekanism:water_vapor"]"#,
             ),
             // Another registry's tag of the same name.
-            file("tags/minecraft/item/mekanism/water_vapor.json", b"[]"),
+            raw_file("tags/minecraft/item/mekanism/water_vapor.json", b"[]"),
         ];
         let mut report = ParseReport::default();
 
@@ -398,13 +397,8 @@ mod tests {
         let _contents =
             read_registries_and_tags(&[], &["mekanism:gas".to_owned()], &mut report);
 
-        let diagnostics: Vec<(&About, &str)> = report
-            .diagnostics
-            .iter()
-            .map(|diagnostic| (&diagnostic.about, diagnostic.message.as_str()))
-            .collect();
         assert_eq!(
-            diagnostics,
+            diagnostics_of(&report),
             [(
                 &About::file("registries/gas.json"),
                 "no such file, but parsing.toml uses the registry mekanism:gas"
