@@ -233,10 +233,7 @@ impl Session {
             tags: data
                 .tags()
                 .iter()
-                .filter_map(|&tag| {
-                    let found = self.graph.tags().get(usize::try_from(tag).ok()?)?;
-                    Some(found.id().to_owned())
-                })
+                .map(|&tag| self.graph.tag(tag).id().to_owned())
                 .collect(),
             required: self.analyzed.as_ref().and_then(|analyzed| {
                 analyzed
@@ -278,16 +275,10 @@ impl Session {
             .ok_or_else(|| js_error(&format!("no recipe {id:?}")))?;
         let linker = self.linker(limit);
         let data = self.graph.recipe(recipe);
-        let name_of = |index: u32, names: &[String]| {
-            usize::try_from(index)
-                .ok()
-                .and_then(|position| names.get(position))
-                .cloned()
-        };
         let detail = RecipeDetail {
             id: data.id().to_owned(),
             file: ingest::recipe_path(data.id()),
-            recipe_type: name_of(data.rtype(), self.graph.recipe_types()).unwrap_or_default(),
+            recipe_type: self.graph.recipe_type(data.rtype()).to_owned(),
             eu_per_tick: data.eu_t(),
             ticks: data.ticks(),
             live: linker
@@ -297,10 +288,7 @@ impl Session {
                 .inputs()
                 .iter()
                 .map(|slot| InputDetail {
-                    tag: slot.tag().and_then(|tag| {
-                        let found = self.graph.tags().get(usize::try_from(tag).ok()?)?;
-                        Some(found.id().to_owned())
-                    }),
+                    tag: slot.tag().map(|tag| self.graph.tag(tag).id().to_owned()),
                     count: slot.count(),
                     chance: slot.chance(),
                     members: linker.list(slot.members().iter().copied(), Linker::link),

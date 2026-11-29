@@ -221,7 +221,7 @@ pub(super) fn resolve_all_tags(
     let mut tags = Vec::new();
     let mut tag_members = Vec::new();
 
-    let indices = (0_u32..).map(RegistryIndex::new);
+    let indices = (0..).map(RegistryIndex::from_position);
     for ((registry, name), registry_contents) in indices.zip(registries).zip(contents) {
         let mut resolved = BTreeMap::new();
         for tag_id in registry_contents.raw_tags.keys() {

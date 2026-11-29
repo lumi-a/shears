@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 use proptest::prelude::*;
 
 use super::edges::{Cause, EdgeState, EdgeStates, NodeAttrs};
-use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RecipeIndex, RegistryIndex, Slot};
+use crate::model::{
+    Graph, Item, ItemIndex, Output, Recipe, RecipeIndex, RecipeTypeIndex, RegistryIndex, Slot,
+};
 
 /// One recipe before item positions are turned into real indices.
 #[derive(Clone, Debug)]
@@ -107,7 +109,7 @@ fn build(
                 .collect();
             Recipe::new(
                 format!("recipe{recipe_position:03}"),
-                0,
+                RecipeTypeIndex::new(0),
                 inputs,
                 outputs,
                 None,

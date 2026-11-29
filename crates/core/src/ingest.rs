@@ -36,7 +36,10 @@ use self::interner::{ItemInterner, remap_index, remap_item_indices, resolve_refe
 use self::recipes::parse_recipes;
 use self::shapes::ShapesError;
 use self::tags::{read_registries_and_tags, resolve_all_tags};
-use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
+use crate::model::{
+    Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,
+    TagIndex,
+};
 
 /// The registry the built-in vanilla adapters read, so every graph has it.
 const ITEM_REGISTRY: &str = "minecraft:item";
@@ -202,7 +205,7 @@ struct Resolver<'a> {
     /// The index of [`ITEM_REGISTRY`], which the built-in vanilla adapters read.
     item_registry: RegistryIndex,
     /// For each registry, its tags' ids to their index into [`Graph::tags`].
-    tag_index: &'a [BTreeMap<String, u32>],
+    tag_index: &'a [BTreeMap<String, TagIndex>],
     /// Resolved, transitively-expanded members for every tag, by its index into
     /// [`Graph::tags`], already interned (provisionally, same as every other [`ItemIndex`]
     /// here, not final until [`ItemInterner::finish`]).
@@ -213,7 +216,7 @@ struct Resolver<'a> {
     /// See `used_tags` for that instead.
     direct_refs: &'a RefCell<BTreeSet<ItemIndex>>,
     /// Index into [`Graph::tags`], for each tag used by some recipe's input leaf.
-    used_tags: &'a RefCell<BTreeSet<u32>>,
+    used_tags: &'a RefCell<BTreeSet<TagIndex>>,
 }
 
 impl Resolver<'_> {
@@ -238,7 +241,7 @@ impl Resolver<'_> {
     }
 
     /// The index into [`Graph::tags`] of `registry`'s tag `id`, if it has one.
-    fn tag_position(&self, registry: RegistryIndex, id: &str) -> Option<u32> {
+    fn tag_position(&self, registry: RegistryIndex, id: &str) -> Option<TagIndex> {
         self.tag_index.get(registry.index())?.get(id).copied()
     }
 }
@@ -298,7 +301,7 @@ pub fn ingest(
     let registry_index: BTreeMap<String, RegistryIndex> = registries
         .iter()
         .cloned()
-        .zip((0_u32..).map(RegistryIndex::new))
+        .zip((0..).map(RegistryIndex::from_position))
         .collect();
     let item_registry = registry_index
         .get(ITEM_REGISTRY)
@@ -315,7 +318,7 @@ pub fn ingest(
     let tag_index = tag_index_by_registry(&tags, registries.len());
 
     let direct_refs_cell: RefCell<BTreeSet<ItemIndex>> = RefCell::new(BTreeSet::new());
-    let used_tags_cell: RefCell<BTreeSet<u32>> = RefCell::new(BTreeSet::new());
+    let used_tags_cell: RefCell<BTreeSet<TagIndex>> = RefCell::new(BTreeSet::new());
     let resolver = Resolver {
         registries: &registries,
         registry_index: &registry_index,
@@ -339,7 +342,7 @@ pub fn ingest(
 
     let registered = contents
         .iter()
-        .zip((0_u32..).map(RegistryIndex::new))
+        .zip((0..).map(RegistryIndex::from_position))
         .flat_map(|(registry, index)| {
             registry.keys.iter().map(move |key| (key.clone(), index))
         });
@@ -386,15 +389,10 @@ fn build_recipes(
 ) -> (Vec<Recipe>, Vec<String>) {
     let mut rtypes: Vec<String> = recipe_type_counts.keys().cloned().collect();
     rtypes.sort_unstable();
-    let rtype_index: BTreeMap<String, u32> = rtypes
+    let rtype_index: BTreeMap<String, RecipeTypeIndex> = rtypes
         .iter()
         .enumerate()
-        .map(|(index, name)| {
-            (
-                name.clone(),
-                u32::try_from(index).expect("fewer than u32::MAX recipe types. Please open an issue if this is a problem for you."),
-            )
-        })
+        .map(|(index, name)| (name.clone(), RecipeTypeIndex::from_position(index)))
         .collect();
 
     let recipes = recipe_drafts
@@ -422,14 +420,15 @@ fn build_recipes(
 /// # Panics
 ///
 /// If there are more than [`u32::MAX`] tags.
-fn tag_index_by_registry(tags: &[Tag], registry_count: usize) -> Vec<BTreeMap<String, u32>> {
+fn tag_index_by_registry(
+    tags: &[Tag],
+    registry_count: usize,
+) -> Vec<BTreeMap<String, TagIndex>> {
     let mut by_registry = vec![BTreeMap::new(); registry_count];
     for (position, tag) in tags.iter().enumerate() {
-        let index = u32::try_from(position).expect(
-            "fewer than u32::MAX tags. Please open an issue if this is a problem for you.",
-        );
         if let Some(registry) = by_registry.get_mut(tag.registry().index()) {
-            let _: Option<u32> = registry.insert(tag.id().to_owned(), index);
+            let _: Option<TagIndex> =
+                registry.insert(tag.id().to_owned(), TagIndex::from_position(position));
         }
     }
     by_registry
@@ -490,7 +489,7 @@ fn build_items(
     report.registered_but_unreferenced = contents
         .iter()
         .zip(registries)
-        .zip((0_u32..).map(RegistryIndex::new))
+        .zip((0..).map(RegistryIndex::from_position))
         .flat_map(|((registry, name), index)| {
             registry
                 .keys
@@ -506,17 +505,15 @@ fn build_items(
     // This used to be really costly, we used to scan over every tag (O(item*tags)) for every
     // item, which profiling showed was the largest time sink of ingest. Instead, we iterate
     // over all tags once and track their members in a set.
-    let mut tags_by_item: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); sorted_keys.len()];
-    for (tag_index, members) in tag_members.iter().enumerate() {
-        let tag_index_u32 = u32::try_from(tag_index).expect(
-            "fewer than u32::MAX tags. Please open an issue if this is a problem for you.",
-        );
+    let mut tags_by_item: Vec<BTreeSet<TagIndex>> = vec![BTreeSet::new(); sorted_keys.len()];
+    for (position, members) in tag_members.iter().enumerate() {
+        let tag = TagIndex::from_position(position);
         for &member in members {
             let tags = tags_by_item.get_mut(member.index()).expect(
                 "every tag member index is within sorted_keys' bounds, having already been \
                  remapped to its final index",
             );
-            let _: bool = tags.insert(tag_index_u32);
+            let _: bool = tags.insert(tag);
         }
     }
 
@@ -562,9 +559,9 @@ fn resolve_leaves(
                 let tag_position = resolver
                     .tag_position(leaf.registry, id)
                     .ok_or_else(unresolved)?;
-                let members = usize::try_from(tag_position)
-                    .ok()
-                    .and_then(|position| resolver.tag_members.get(position))
+                let members = resolver
+                    .tag_members
+                    .get(tag_position.index())
                     .ok_or_else(unresolved)?;
                 let _: bool = resolver.used_tags.borrow_mut().insert(tag_position);
                 out.extend(members.iter().copied());
@@ -575,7 +572,7 @@ fn resolve_leaves(
 }
 
 /// The tag this ingredient was expanded from.
-fn slot_tag(leaves: &[Leaf], resolver: &Resolver<'_>) -> Option<u32> {
+fn slot_tag(leaves: &[Leaf], resolver: &Resolver<'_>) -> Option<TagIndex> {
     match leaves {
         [
             Leaf {
@@ -666,13 +663,13 @@ struct PlainResolverParts {
     /// Backing for [`Resolver::interner`].
     interner: RefCell<ItemInterner>,
     /// Backing for [`Resolver::tag_index`].
-    tag_index: Vec<BTreeMap<String, u32>>,
+    tag_index: Vec<BTreeMap<String, TagIndex>>,
     /// Backing for [`Resolver::tag_members`].
     tag_members: Vec<BTreeSet<ItemIndex>>,
     /// Backing for [`Resolver::direct_refs`].
     direct_refs: RefCell<BTreeSet<ItemIndex>>,
     /// Backing for [`Resolver::used_tags`].
-    used_tags: RefCell<BTreeSet<u32>>,
+    used_tags: RefCell<BTreeSet<TagIndex>>,
 }
 
 #[cfg(test)]
@@ -689,9 +686,9 @@ impl PlainResolverParts {
         id: &str,
         members: BTreeSet<ItemIndex>,
     ) -> Self {
-        let tag = u32::try_from(self.tag_members.len()).expect("a few tags in a test");
+        let tag = TagIndex::from_position(self.tag_members.len());
         if let Some(tags) = self.tag_index.get_mut(registry.index()) {
-            let _: Option<u32> = tags.insert(id.to_owned(), tag);
+            let _: Option<TagIndex> = tags.insert(id.to_owned(), tag);
         }
         self.tag_members.push(members);
         self
@@ -720,7 +717,7 @@ impl Default for PlainResolverParts {
             registry_index: registries
                 .iter()
                 .cloned()
-                .zip((0_u32..).map(RegistryIndex::new))
+                .zip((0..).map(RegistryIndex::from_position))
                 .collect(),
             interner: RefCell::new(ItemInterner::new(registries.len())),
             tag_index: vec![BTreeMap::new(); registries.len()],

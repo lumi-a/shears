@@ -290,7 +290,7 @@ mod tests {
         cooking, crafting_shaped, crafting_shapeless, smithing_transform, stonecutting,
     };
     use crate::ingest::PlainResolverParts;
-    use crate::model::ItemIndex;
+    use crate::model::{ItemIndex, TagIndex};
 
     #[test]
     fn crafting_shaped_counts_pattern_occurrences() {
@@ -389,7 +389,10 @@ mod tests {
 
         assert_eq!(draft.inputs.len(), 1);
         assert_eq!(draft.inputs.first().expect("one input slot").count(), 1);
-        assert_eq!(draft.inputs.first().expect("one input slot").tag(), Some(0));
+        assert_eq!(
+            draft.inputs.first().expect("one input slot").tag(),
+            Some(TagIndex::new(0))
+        );
     }
 
     #[test]

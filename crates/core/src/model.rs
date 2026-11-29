@@ -17,90 +17,97 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-/// Index into `Graph::items`.
+/// Defines an index into one of [`Graph`]'s lists. A `u32` position, only meaningful for
+/// the specific [`Graph`] that produced it.
 ///
-/// Only meaningful for the specific [`Graph`] that produced it.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub struct ItemIndex(u32);
+/// `new:` takes attributes for the constructor, for an index the crate only ever builds with
+/// `from_position` outside of tests.
+macro_rules! index_type {
+    ($(#[$doc:meta])* $name:ident, $list:literal $(, new: #[$new_meta:meta])?) => {
+        $(#[$doc])*
+        ///
+        /// Only meaningful for the specific [`Graph`] that produced it.
+        #[derive(
+            Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize,
+        )]
+        pub struct $name(u32);
 
-impl ItemIndex {
-    /// Constructs the index for the item at this position in [`Graph::items`].
-    ///
-    /// The caller is responsible for the index being coupled to the correct [`Graph`].
-    pub(crate) const fn new(index: u32) -> Self {
-        Self(index)
-    }
+        impl $name {
+            #[doc = concat!("Constructs the index for position `index` in [`Graph::", $list, "`].")]
+            ///
+            /// The caller is responsible for the index being tied to the correct [`Graph`].
+            $(#[$new_meta])?
+            pub(crate) const fn new(index: u32) -> Self {
+                Self(index)
+            }
 
-    /// This index's position as `usize`.
-    ///
-    /// Useful for indexing into a side table shaped like [`Graph::items`].
-    ///
-    /// # Panics
-    ///
-    /// Never panics on the 32- and 64-bit targets this crate supports.
-    /// `u32` always fits in `usize` there.
-    #[inline]
-    #[must_use]
-    pub fn index(self) -> usize {
-        usize::try_from(self.0).expect("u32 always fits in usize on supported targets")
-    }
+            #[doc = concat!("The index for position `position` in [`Graph::", $list, "`].")]
+            ///
+            /// # Panics
+            ///
+            /// If `position` is more than [`u32::MAX`], which no real export comes near.
+            pub(crate) fn from_position(position: usize) -> Self {
+                Self(u32::try_from(position).expect(concat!(
+                    "fewer than u32::MAX ",
+                    $list,
+                    ". Please open an issue if this is a problem for you."
+                )))
+            }
+
+            /// This index's position as `usize`.
+            ///
+            #[doc = concat!("Useful for indexing into a side table shaped like [`Graph::", $list, "`].")]
+            ///
+            /// # Panics
+            ///
+            /// Never panics on the 32- and 64-bit targets this crate supports.
+            /// `u32` always fits in `usize` there.
+            #[inline]
+            #[must_use]
+            pub fn index(self) -> usize {
+                usize::try_from(self.0).expect("u32 always fits in usize on supported targets")
+            }
+        }
+    };
 }
 
-/// Index into `Graph::recipes`.
-///
-/// Only meaningful for the specific [`Graph`] that produced it.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub struct RecipeIndex(u32);
-
-impl RecipeIndex {
-    /// Constructs the index for the recipe at this position in [`Graph::recipes`].
-    ///
-    /// The caller is responsible for the index being tied to the correct [`Graph`].
-    pub(crate) const fn new(index: u32) -> Self {
-        Self(index)
-    }
-
-    /// This index's position as `usize`.
-    ///
-    /// Useful for indexing into a side table shaped like [`Graph::items`].
-    ///
-    /// # Panics
-    ///
-    /// Never panics on the 32- and 64-bit targets this crate supports.
-    /// `u32` always fits in `usize` there.
-    #[inline]
-    #[must_use]
-    pub fn index(self) -> usize {
-        usize::try_from(self.0).expect("u32 always fits in usize on supported targets")
-    }
-}
-
-/// Index into `Graph::registries`.
-///
-/// Only meaningful for the specific [`Graph`] that produced it.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub struct RegistryIndex(u32);
-
-impl RegistryIndex {
-    /// Constructs the index for the registry at this position in [`Graph::registries`].
-    ///
-    /// The caller is responsible for the index being tied to the correct [`Graph`].
-    pub(crate) const fn new(index: u32) -> Self {
-        Self(index)
-    }
-
-    /// This index's position as `usize`.
-    ///
-    /// # Panics
-    ///
-    /// Never panics on the 32- and 64-bit targets this crate supports.
-    /// `u32` always fits in `usize` there.
-    #[inline]
-    #[must_use]
-    pub fn index(self) -> usize {
-        usize::try_from(self.0).expect("u32 always fits in usize on supported targets")
-    }
-}
+index_type!(
+    /// Index into `Graph::items`.
+    ItemIndex,
+    "items"
+);
+index_type!(
+    /// Index into `Graph::recipes`.
+    RecipeIndex,
+    "recipes"
+);
+index_type!(
+    /// Index into `Graph::registries`.
+    RegistryIndex,
+    "registries",
+    new: #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "ingest numbers registries with from_position, only tests by hand")
+    )]
+);
+index_type!(
+    /// Index into `Graph::tags`.
+    TagIndex,
+    "tags",
+    new: #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "ingest numbers tags with from_position, only tests by hand")
+    )]
+);
+index_type!(
+    /// Index into `Graph::recipe_types`.
+    RecipeTypeIndex,
+    "recipe_types",
+    new: #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "ingest numbers recipe types with from_position, only tests by hand")
+    )]
+);
 
 /// An entry of some registry, e.g. an item or a fluid.
 #[derive(Debug, Serialize, Deserialize)]
@@ -110,12 +117,16 @@ pub struct Item {
     /// The registry this is in.
     registry: RegistryIndex,
     /// Indices into [`Graph::tags`] for every tag of this [`Item`], all of its own registry.
-    tags: BTreeSet<u32>,
+    tags: BTreeSet<TagIndex>,
 }
 
 impl Item {
     /// Constructs an entry of the registry at `registry` in [`Graph::registries`].
-    pub(crate) const fn new(id: String, registry: RegistryIndex, tags: BTreeSet<u32>) -> Self {
+    pub(crate) const fn new(
+        id: String,
+        registry: RegistryIndex,
+        tags: BTreeSet<TagIndex>,
+    ) -> Self {
         Self { id, registry, tags }
     }
 
@@ -136,7 +147,7 @@ impl Item {
     /// Indices into [`Graph::tags`] for every tag of this [`Item`], all of its own registry.
     #[inline]
     #[must_use]
-    pub const fn tags(&self) -> &BTreeSet<u32> {
+    pub const fn tags(&self) -> &BTreeSet<TagIndex> {
         &self.tags
     }
 }
@@ -179,7 +190,7 @@ pub struct Slot {
     /// Tag-expanded alternatives for this slot.
     members: BTreeSet<ItemIndex>,
     /// Index into [`Graph::tags`] for the tag this slot was expanded from, if any.
-    tag: Option<u32>,
+    tag: Option<TagIndex>,
     /// Number of items or millibuckets.
     count: u32,
     /// Chance that this slot is consumed, in `[0, 1]`. Catalyst are chance 0.
@@ -193,7 +204,7 @@ impl Slot {
     /// Constructs an input slot.
     pub(crate) const fn new(
         members: BTreeSet<ItemIndex>,
-        tag: Option<u32>,
+        tag: Option<TagIndex>,
         count: u32,
         chance: f32,
     ) -> Self {
@@ -215,7 +226,7 @@ impl Slot {
     /// Index into [`Graph::tags`] for the tag this slot was expanded from, if any.
     #[inline]
     #[must_use]
-    pub const fn tag(&self) -> Option<u32> {
+    pub const fn tag(&self) -> Option<TagIndex> {
         self.tag
     }
 
@@ -287,7 +298,7 @@ pub struct Recipe {
     id: String,
     /// Index into [`Graph::recipe_types`] for this recipe's type,
     /// e.g. `minecraft:smelting`.
-    rtype: u32,
+    rtype: RecipeTypeIndex,
     /// Inputs. AND over slots, an OR within each slots options (usually tag-expanded).
     inputs: Vec<Slot>,
     /// Outputs of this recipe.
@@ -302,7 +313,7 @@ impl Recipe {
     /// Constructs a recipe.
     pub(crate) const fn new(
         id: String,
-        rtype: u32,
+        rtype: RecipeTypeIndex,
         inputs: Vec<Slot>,
         outputs: Vec<Output>,
         eu_t: Option<i64>,
@@ -325,10 +336,10 @@ impl Recipe {
         &self.id
     }
 
-    /// Index into [`Graph::recipe_types`] for this recipe's type.
+    /// This recipe's type. See [`Graph::recipe_type`] for its name.
     #[inline]
     #[must_use]
-    pub const fn rtype(&self) -> u32 {
+    pub const fn rtype(&self) -> RecipeTypeIndex {
         self.rtype
     }
 
@@ -457,9 +468,7 @@ impl Graph {
     /// If this graph has more than `u32::MAX` items.
     #[inline]
     pub fn item_indices(&self) -> impl Iterator<Item = ItemIndex> {
-        (0..self.items.len()).map(|position| {
-            ItemIndex::new(u32::try_from(position).expect("fewer than u32::MAX items"))
-        })
+        (0..self.items.len()).map(ItemIndex::from_position)
     }
 
     /// Every recipe's index in ascending order (so also sorted by [`Recipe::id`]).
@@ -469,9 +478,7 @@ impl Graph {
     /// If this graph has more than `u32::MAX` recipes.
     #[inline]
     pub fn recipe_indices(&self) -> impl Iterator<Item = RecipeIndex> {
-        (0..self.recipes.len()).map(|position| {
-            RecipeIndex::new(u32::try_from(position).expect("fewer than u32::MAX recipes"))
-        })
+        (0..self.recipes.len()).map(RecipeIndex::from_position)
     }
 
     /// The item at `item`.
@@ -507,11 +514,37 @@ impl Graph {
         &self.tags
     }
 
+    /// The tag at `tag`.
+    ///
+    /// # Panics
+    ///
+    /// If `tag` is out of bounds for this graph.
+    #[inline]
+    #[must_use]
+    pub fn tag(&self, tag: TagIndex) -> &Tag {
+        self.tags
+            .get(tag.index())
+            .expect("tag index in bounds for this graph")
+    }
+
     /// Interned recipe type names. These are indexed by [`Recipe::rtype`].
     #[inline]
     #[must_use]
     pub fn recipe_types(&self) -> &[String] {
         &self.recipe_types
+    }
+
+    /// The name of the recipe type at `recipe_type`, e.g. `minecraft:smelting`.
+    ///
+    /// # Panics
+    ///
+    /// If `recipe_type` is out of bounds for this graph.
+    #[inline]
+    #[must_use]
+    pub fn recipe_type(&self, recipe_type: RecipeTypeIndex) -> &str {
+        self.recipe_types
+            .get(recipe_type.index())
+            .expect("recipe type index in bounds for this graph")
     }
 }
 
@@ -519,7 +552,10 @@ impl Graph {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
+    use super::{
+        Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,
+        TagIndex,
+    };
     use crate::graph_dsl;
 
     #[test]
@@ -531,7 +567,7 @@ mod tests {
                 Item {
                     id: "minecraft:iron_ingot".to_owned(),
                     registry: RegistryIndex(0),
-                    tags: BTreeSet::from([0]),
+                    tags: BTreeSet::from([TagIndex(0)]),
                 },
                 Item {
                     id: "minecraft:iron_ore".to_owned(),
@@ -541,7 +577,7 @@ mod tests {
             ],
             recipes: vec![Recipe {
                 id: "minecraft:iron_ingot_from_smelting".to_owned(),
-                rtype: 0,
+                rtype: RecipeTypeIndex(0),
                 inputs: vec![Slot {
                     members: BTreeSet::from([ItemIndex(1)]),
                     tag: None,

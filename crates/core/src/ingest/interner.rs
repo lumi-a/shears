@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{RecipeDraft, with_namespace};
-use crate::model::{ItemIndex, Output, RegistryIndex, Slot};
+use crate::model::{ItemIndex, Output, RegistryIndex, Slot, TagIndex};
 
 /// A plain registered id and a synthetic one (folded from a base id and an NBT string or
 /// circuit configuration, see `shapes::fold_id_suffix`) are treated identically here.
@@ -72,7 +72,7 @@ impl ItemInterner {
 
     /// Every interned id with its registry's index and provisional index.
     fn entries(&self) -> impl Iterator<Item = (RegistryIndex, &str, ItemIndex)> {
-        let registries = (0_u32..).map(RegistryIndex::new);
+        let registries = (0..).map(RegistryIndex::from_position);
         self.by_key
             .iter()
             .zip(registries)
@@ -101,11 +101,7 @@ impl ItemInterner {
             .iter()
             .enumerate()
             .map(|(index, (key, registry))| {
-                let index_u32 = u32::try_from(index).expect(
-                    "fewer than u32::MAX items in one export. \
-                    Please open an issue if this is a problem for you.",
-                );
-                ((key.as_str(), *registry), ItemIndex::new(index_u32))
+                ((key.as_str(), *registry), ItemIndex::from_position(index))
             })
             .collect();
 
@@ -162,7 +158,7 @@ pub(super) fn remap_index(id: ItemIndex, remap: &[ItemIndex]) -> ItemIndex {
 pub(super) fn resolve_referenced(
     interner: &ItemInterner,
     direct_refs: &BTreeSet<ItemIndex>,
-    used_tags: BTreeSet<u32>,
+    used_tags: BTreeSet<TagIndex>,
     provisional_tag_members: &[BTreeSet<ItemIndex>],
 ) -> BTreeSet<(RegistryIndex, String)> {
     let index_to_key = interner.by_index();
@@ -175,9 +171,8 @@ pub(super) fn resolve_referenced(
 
     let mut referenced: BTreeSet<(RegistryIndex, String)> =
         direct_refs.iter().map(key_of).collect();
-    for tag_position in used_tags {
-        let position = usize::try_from(tag_position).expect("tag position fits usize");
-        let members = provisional_tag_members.get(position).expect(
+    for tag in used_tags {
+        let members = provisional_tag_members.get(tag.index()).expect(
             "used_tags positions come from tag_index, in bounds for provisional_tag_members",
         );
         referenced.extend(members.iter().map(key_of));

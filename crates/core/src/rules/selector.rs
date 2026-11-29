@@ -342,12 +342,10 @@ pub fn matches_item(selector: &Selector, graph: &Graph, item: ItemIndex) -> bool
         Selector::Id(pattern) => pattern.matches(subject.id()),
         Selector::Mod(pattern) => pattern.matches(namespace_of(subject.id())),
         Selector::Registry(pattern) => pattern.matches(graph.registry(subject.registry())),
-        Selector::Tag(pattern) => subject.tags().iter().any(|&tag| {
-            usize::try_from(tag)
-                .ok()
-                .and_then(|position| graph.tags().get(position))
-                .is_some_and(|found| pattern.matches(found.id()))
-        }),
+        Selector::Tag(pattern) => subject
+            .tags()
+            .iter()
+            .any(|&tag| pattern.matches(graph.tag(tag).id())),
         Selector::Type(_)
         | Selector::Input(_)
         | Selector::Output(_)
@@ -382,14 +380,7 @@ pub fn matches_recipe(selector: &Selector, graph: &Graph, recipe: RecipeIndex) -
         Selector::Not(inner) => !matches_recipe(inner, graph, recipe),
         Selector::Id(pattern) => pattern.matches(subject.id()),
         Selector::Mod(pattern) => pattern.matches(namespace_of(subject.id())),
-        Selector::Type(pattern) => {
-            let rtype = usize::try_from(subject.rtype()).expect("u32 always fits in usize");
-            let name = graph
-                .recipe_types()
-                .get(rtype)
-                .expect("recipe type index in bounds for this graph");
-            pattern.matches(name)
-        }
+        Selector::Type(pattern) => pattern.matches(graph.recipe_type(subject.rtype())),
         Selector::Registry(_) | Selector::Tag(_) => {
             unreachable!("parse() only builds these for Context::Item or Context::Slot")
         }
@@ -457,7 +448,10 @@ mod tests {
 
     use super::{Context, Selector, SelectorError, matches_item, matches_recipe, parse};
     use crate::graph_dsl::{item, parse as parse_graph, recipe};
-    use crate::model::{Graph, Item, ItemIndex, Output, Recipe, RegistryIndex, Slot, Tag};
+    use crate::model::{
+        Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,
+        TagIndex,
+    };
 
     fn selector(toml: &str, context: Context) -> Selector {
         let value: toml::Value = toml::from_str(toml).expect("valid test TOML");
@@ -641,14 +635,19 @@ mod tests {
                 Item::new(
                     "iron_ingot".to_owned(),
                     RegistryIndex::new(0),
-                    BTreeSet::from([0]),
+                    BTreeSet::from([TagIndex::new(0)]),
                 ),
             ],
             vec![Recipe::new(
                 "gtceu:extruder/extrude_iron_to_rod".to_owned(),
-                0,
+                RecipeTypeIndex::new(0),
                 vec![
-                    Slot::new(BTreeSet::from([ItemIndex::new(2)]), Some(0), 1, 1.0),
+                    Slot::new(
+                        BTreeSet::from([ItemIndex::new(2)]),
+                        Some(TagIndex::new(0)),
+                        1,
+                        1.0,
+                    ),
                     Slot::new(BTreeSet::from([ItemIndex::new(1)]), None, 1, 0.0),
                 ],
                 vec![Output::new(ItemIndex::new(0), 2, 1.0)],
