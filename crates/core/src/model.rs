@@ -108,6 +108,15 @@ index_type!(
         expect(dead_code, reason = "ingest numbers recipe types with from_position, only tests by hand")
     )]
 );
+index_type!(
+    /// Index into `Graph::classes`.
+    ClassIndex,
+    "classes",
+    new: #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "ingest numbers classes with from_position, only tests by hand")
+    )]
+);
 
 /// An entry of some registry, e.g. an item or a fluid.
 #[derive(Debug, Serialize, Deserialize)]
@@ -116,18 +125,36 @@ pub struct Item {
     id: String,
     /// The registry this is in.
     registry: RegistryIndex,
+    /// The Java class its registry file names for it, if it's registered.
+    class: Option<ClassIndex>,
     /// Indices into [`Graph::tags`] for every tag of this [`Item`], all of its own registry.
     tags: BTreeSet<TagIndex>,
 }
 
 impl Item {
-    /// Constructs an entry of the registry at `registry` in [`Graph::registries`].
+    /// Constructs an entry of the registry at `registry` in [`Graph::registries`], of the
+    /// class at `class` in [`Graph::classes`].
     pub(crate) const fn new(
         id: String,
         registry: RegistryIndex,
+        class: Option<ClassIndex>,
         tags: BTreeSet<TagIndex>,
     ) -> Self {
-        Self { id, registry, tags }
+        Self {
+            id,
+            registry,
+            class,
+            tags,
+        }
+    }
+
+    /// The Java class its registry file names for it, e.g.
+    /// `net.minecraft.world.item.BlockItem`: its own class, not any superclass. `None` if
+    /// it's only referenced but never registered. See [`Graph::class`] for its name.
+    #[inline]
+    #[must_use]
+    pub const fn class(&self) -> Option<ClassIndex> {
+        self.class
     }
 
     /// The full id, e.g. `minecraft:iron_ingot`.
@@ -393,6 +420,8 @@ pub struct Graph {
     tags: Vec<Tag>,
     /// Interned recipe type names. These are indexed by [`Recipe::rtype`].
     recipe_types: Vec<String>,
+    /// Interned Java class names, sorted. These are indexed by [`Item::class`].
+    classes: Vec<String>,
 }
 
 impl Graph {
@@ -408,6 +437,7 @@ impl Graph {
         recipes: Vec<Recipe>,
         tags: Vec<Tag>,
         recipe_types: Vec<String>,
+        classes: Vec<String>,
     ) -> Self {
         Self {
             schema,
@@ -416,6 +446,7 @@ impl Graph {
             recipes,
             tags,
             recipe_types,
+            classes,
         }
     }
 
@@ -546,6 +577,26 @@ impl Graph {
             .get(recipe_type.index())
             .expect("recipe type index in bounds for this graph")
     }
+
+    /// Interned Java class names, sorted. These are indexed by [`Item::class`].
+    #[inline]
+    #[must_use]
+    pub fn classes(&self) -> &[String] {
+        &self.classes
+    }
+
+    /// The name of the Java class at `class`, e.g. `net.minecraft.world.item.BlockItem`.
+    ///
+    /// # Panics
+    ///
+    /// If `class` is out of bounds for this graph.
+    #[inline]
+    #[must_use]
+    pub fn class(&self, class: ClassIndex) -> &str {
+        self.classes
+            .get(class.index())
+            .expect("class index in bounds for this graph")
+    }
 }
 
 #[cfg(test)]
@@ -553,25 +604,27 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,
-        TagIndex,
+        ClassIndex, Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex,
+        Slot, Tag, TagIndex,
     };
     use crate::graph_dsl;
 
     #[test]
     fn graph_json_round_trip_is_stable() {
         let graph = Graph {
-            schema: 2,
+            schema: 3,
             registries: vec!["minecraft:item".to_owned()],
             items: vec![
                 Item {
                     id: "minecraft:iron_ingot".to_owned(),
                     registry: RegistryIndex(0),
+                    class: Some(ClassIndex::new(0)),
                     tags: BTreeSet::from([TagIndex(0)]),
                 },
                 Item {
                     id: "minecraft:iron_ore".to_owned(),
                     registry: RegistryIndex(0),
+                    class: None,
                     tags: BTreeSet::new(),
                 },
             ],
@@ -597,6 +650,7 @@ mod tests {
                 registry: RegistryIndex(0),
             }],
             recipe_types: vec!["minecraft:smelting".to_owned()],
+            classes: vec!["net.minecraft.world.item.Item".to_owned()],
         };
 
         let first = serde_json::to_string(&graph).expect("serializing a new Graph");

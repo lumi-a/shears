@@ -244,6 +244,9 @@ fn check_consistent(graph: &Graph) -> Result<(), TestCaseError> {
         prop_assert!(in_registries(tag.registry().index()));
     }
 
+    let classes = graph.classes();
+    prop_assert!(classes.is_sorted_by(|a, b| a < b));
+
     let items = graph.items();
     prop_assert!(
         items.is_sorted_by(|a, b| (a.id(), a.registry()) < (b.id(), b.registry())),
@@ -251,6 +254,9 @@ fn check_consistent(graph: &Graph) -> Result<(), TestCaseError> {
     );
     for item in items {
         prop_assert!(in_registries(item.registry().index()));
+        prop_assert!(item
+            .class()
+            .is_none_or(|class| class.index() < classes.len()));
         for tag in item.tags() {
             let found = tags.get(tag.index());
             prop_assert!(found.is_some_and(|data| data.registry() == item.registry()));

@@ -39,8 +39,8 @@ use self::recipes::parse_recipes;
 use self::shapes::ShapesError;
 use self::tags::{read_registries_and_tags, resolve_all_tags};
 use crate::model::{
-    Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,
-    TagIndex,
+    ClassIndex, Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot,
+    Tag, TagIndex,
 };
 
 /// The registry the built-in vanilla adapters read, so every graph has it.
@@ -147,8 +147,9 @@ pub struct Entry {
 /// One registry's entries and tags, as read from the export.
 #[derive(Debug, Default)]
 struct RegistryContents {
-    /// Every id in the registry's file.
-    keys: BTreeSet<String>,
+    /// Every id in the registry's file, to its Java class. `None` if the file's value for it
+    /// isn't a string, which has been reported.
+    entries: BTreeMap<String, Option<String>>,
     /// Every one of its tags' raw members, not tag-resolved yet.
     raw_tags: BTreeMap<String, Vec<String>>,
 }
@@ -374,7 +375,7 @@ pub fn ingest(
         .iter()
         .zip(registry_indices())
         .flat_map(|(registry, index)| {
-            registry.keys.iter().map(move |key| (key.clone(), index))
+            registry.entries.keys().map(move |key| (key.clone(), index))
         });
     let (sorted_keys, remap) = interner.finish(registered);
     remap_item_indices(&mut recipe_drafts, &remap);
@@ -390,7 +391,7 @@ pub fn ingest(
         })
         .collect();
 
-    let items = build_items(
+    let (items, classes) = build_items(
         &sorted_keys,
         &contents,
         &registries,
@@ -401,7 +402,7 @@ pub fn ingest(
     let (recipes, rtypes) = build_recipes(recipe_drafts, &report.recipe_type_counts);
 
     Ok((
-        Graph::new(2, registries, items, recipes, tags, rtypes),
+        Graph::new(3, registries, items, recipes, tags, rtypes, classes),
         report,
     ))
 }
@@ -499,8 +500,9 @@ pub fn recipe_path(id: &str) -> Option<String> {
     Some(format!("recipes/{namespace}/{name}.json"))
 }
 
-/// Builds the final `Item` list, in `sorted_keys`' order. Each key is an id and its
-/// registry's index into `registries`, whose contents `contents` are in the same order.
+/// Builds the final `Item` list, in `sorted_keys`' order, and the sorted Java class names
+/// they index into. Each key is an id and its registry's index into `registries`, whose
+/// contents `contents` are in the same order.
 ///
 /// - A key not in its registry was only ever *referenced*, never registered. Either a
 ///   synthetic id, or an unknown-to-the-registers item, in which case it's reported.
@@ -515,15 +517,15 @@ fn build_items(
     referenced: &BTreeSet<(RegistryIndex, String)>,
     tag_members: &[BTreeSet<ItemIndex>],
     report: &mut ParseReport,
-) -> Vec<Item> {
+) -> (Vec<Item>, Vec<String>) {
     report.registered_but_unreferenced = contents
         .iter()
         .zip(registries)
         .zip(registry_indices())
         .flat_map(|((registry, name), index)| {
             registry
-                .keys
-                .iter()
+                .entries
+                .keys()
                 .filter(move |key| !referenced.contains(&(index, (*key).clone())))
                 .map(|key| Entry {
                     registry: name.clone(),
@@ -547,22 +549,39 @@ fn build_items(
         }
     }
 
-    sorted_keys
+    let classes: Vec<String> = contents
+        .iter()
+        .flat_map(|registry| registry.entries.values().flatten().cloned())
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    let class_index: BTreeMap<&str, ClassIndex> = classes
+        .iter()
+        .enumerate()
+        .map(|(position, class)| (class.as_str(), ClassIndex::from_position(position)))
+        .collect();
+
+    let items = sorted_keys
         .iter()
         .zip(tags_by_item)
         .map(|((key, registry), item_tags)| {
-            let registered = contents
-                .get(registry.index())
-                .is_some_and(|registry_contents| registry_contents.keys.contains(key));
+            let own_registry = contents.get(registry.index());
+            let registered = own_registry
+                .is_some_and(|registry_contents| registry_contents.entries.contains_key(key));
+            let class = own_registry
+                .and_then(|registry_contents| registry_contents.entries.get(key)?.as_ref())
+                .and_then(|class| class_index.get(class.as_str()))
+                .copied();
             if !registered && !key.contains('{') {
                 report.fail(
                     About::item(registry_name(registries, *registry), key),
                     "referenced by a recipe, but not registered",
                 );
             }
-            Item::new(key.clone(), *registry, item_tags)
+            Item::new(key.clone(), *registry, class, item_tags)
         })
-        .collect()
+        .collect();
+    (items, classes)
 }
 
 /// Resolves a flat list of alternatives to the set of [`Item`]s.
@@ -773,14 +792,14 @@ mod tests {
 
     /// `minecraft:fluid` and `minecraft:item` with these registered ids, and no tags.
     fn registered(fluids: &[&str], items: &[&str]) -> Vec<RegistryContents> {
-        let keys = |ids: &[&str]| ids.iter().copied().map(str::to_owned).collect();
+        let entries = |ids: &[&str]| ids.iter().map(|&id| (id.to_owned(), None)).collect();
         vec![
             RegistryContents {
-                keys: keys(fluids),
+                entries: entries(fluids),
                 raw_tags: BTreeMap::new(),
             },
             RegistryContents {
-                keys: keys(items),
+                entries: entries(items),
                 raw_tags: BTreeMap::new(),
             },
         ]
@@ -822,7 +841,7 @@ mod tests {
             .collect();
         let mut report = ParseReport::default();
 
-        let items = build_items(
+        let (items, _classes) = build_items(
             &sorted_keys,
             &contents,
             &registries(),
@@ -849,7 +868,7 @@ mod tests {
         let contents = registered(&[], &["minecraft:dirt"]);
         let mut report = ParseReport::default();
 
-        let items = build_items(
+        let (items, _classes) = build_items(
             &sorted_keys,
             &contents,
             &registries(),
@@ -884,7 +903,7 @@ mod tests {
         )]);
         let mut report = ParseReport::default();
 
-        let items = build_items(
+        let (items, _classes) = build_items(
             &sorted_keys,
             &contents,
             &registries(),
@@ -915,7 +934,7 @@ mod tests {
         )]);
         let mut report = ParseReport::default();
 
-        let items = build_items(
+        let (items, _classes) = build_items(
             &sorted_keys,
             &registered(&[], &[]),
             &registries(),
@@ -1244,6 +1263,71 @@ mod tests {
                 (
                     &About::file("tags/minecraft/item/forge/object.json"),
                     "expected a JSON array"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_entry_has_the_class_its_registry_file_names() {
+        let files = [
+            raw_file(
+                "registries/item.json",
+                br#"{"minecraft:dirt": "net.minecraft.world.item.BlockItem", "minecraft:stick": "net.minecraft.world.item.Item", "minecraft:stone": "net.minecraft.world.item.BlockItem", "minecraft:air": 5}"#,
+            ),
+            raw_file(
+                "registries/fluid.json",
+                br#"{"minecraft:water": "net.minecraft.world.level.material.WaterFluid$Source"}"#,
+            ),
+            raw_file(
+                "recipes/minecraft/stick.json",
+                br#"{"type": "minecraft:smelting", "ingredient": {"item": "minecraft:dirt"}, "result": "minecraft:unregistered"}"#,
+            ),
+        ];
+
+        let (graph, report) =
+            ingest(&files, DEFAULT_PARSING_TOML).expect("DEFAULT_PARSING_TOML is valid");
+
+        let classes: Vec<(&str, Option<&str>)> = graph
+            .items()
+            .iter()
+            .map(|item| (item.id(), item.class().map(|class| graph.class(class))))
+            .collect();
+        assert_eq!(
+            graph.classes(),
+            [
+                "net.minecraft.world.item.BlockItem",
+                "net.minecraft.world.item.Item",
+                "net.minecraft.world.level.material.WaterFluid$Source"
+            ]
+        );
+        assert_eq!(
+            classes,
+            [
+                ("minecraft:air", None),
+                ("minecraft:dirt", Some("net.minecraft.world.item.BlockItem")),
+                ("minecraft:stick", Some("net.minecraft.world.item.Item")),
+                (
+                    "minecraft:stone",
+                    Some("net.minecraft.world.item.BlockItem")
+                ),
+                ("minecraft:unregistered", None),
+                (
+                    "minecraft:water",
+                    Some("net.minecraft.world.level.material.WaterFluid$Source")
+                ),
+            ]
+        );
+        assert_eq!(
+            diagnostics_of(&report),
+            [
+                (
+                    &About::item("minecraft:item", "minecraft:air"),
+                    "registered as something other than a Java class name"
+                ),
+                (
+                    &About::item("minecraft:item", "minecraft:unregistered"),
+                    "referenced by a recipe, but not registered"
                 ),
             ]
         );

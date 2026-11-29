@@ -86,6 +86,7 @@ fn build(
             Item::new(
                 format!("item{position:03}"),
                 RegistryIndex::new(0),
+                None,
                 BTreeSet::new(),
             )
         })
@@ -119,12 +120,13 @@ fn build(
         .collect();
 
     let graph = Graph::new(
-        2,
+        3,
         vec!["minecraft:item".to_owned()],
         items,
         recipes,
         Vec::new(),
         vec!["test".to_owned()],
+        Vec::new(),
     );
 
     let mut edges = EdgeStates::defaults(&graph);

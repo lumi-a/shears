@@ -50,14 +50,25 @@ pub(super) fn read_registries_and_tags(
     for file in files {
         let path = file.path.as_str();
         let mut is_registry_file = false;
-        for ((registry_path, registry), seen) in
-            registry_files.iter().zip(&mut contents).zip(&mut found)
+        for (((registry_path, registry), seen), name) in registry_files
+            .iter()
+            .zip(&mut contents)
+            .zip(&mut found)
+            .zip(registries)
         {
             if path == registry_path {
                 is_registry_file = true;
                 *seen = true;
-                match parse_registry_keys(&file.bytes) {
-                    Ok(keys) => registry.keys = keys,
+                match parse_registry(&file.bytes) {
+                    Ok(entries) => {
+                        for (id, _) in entries.iter().filter(|(_, class)| class.is_none()) {
+                            report.fail(
+                                About::item(name.as_str(), id),
+                                "registered as something other than a Java class name",
+                            );
+                        }
+                        registry.entries = entries;
+                    }
                     Err(message) => report.fail(About::file(path), message),
                 }
             }
@@ -98,10 +109,21 @@ pub(super) fn read_registries_and_tags(
     contents
 }
 
-/// Parses a registry file (`{"id": "<java class>", ...}`), keeping only the ids.
-fn parse_registry_keys(bytes: &[u8]) -> Result<BTreeSet<String>, String> {
+/// Parses a registry file (`{"id": "<java class>", ...}`) into every id and its class, or
+/// `None` for an id whose value isn't a string.
+fn parse_registry(bytes: &[u8]) -> Result<BTreeMap<String, Option<String>>, String> {
     match serde_json::from_slice::<Value>(bytes) {
-        Ok(Value::Object(map)) => Ok(map.into_iter().map(|(key, _)| key).collect()),
+        Ok(Value::Object(map)) => Ok(map
+            .into_iter()
+            .map(|(id, value)| match value {
+                Value::String(class) => (id, Some(class)),
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::Array(_)
+                | Value::Object(_) => (id, None),
+            })
+            .collect()),
         Ok(_) => Err("expected a JSON object".to_owned()),
         Err(error) => Err(format!("invalid JSON: {error}")),
     }
@@ -187,7 +209,7 @@ fn resolve_tag(
                             nested, registry, contents, resolved, visiting, report,
                         ));
                     }
-                } else if !optional || contents.keys.contains(core) {
+                } else if !optional || contents.entries.contains_key(core) {
                     let _: bool = members.insert(core.to_owned());
                 } else {
                     // Absent, but marked optional, so silently skip.
@@ -241,7 +263,7 @@ pub(super) fn resolve_all_tags(
             let members: BTreeSet<ItemIndex> = string_members
                 .into_iter()
                 .filter_map(|key| {
-                    if registry_contents.keys.contains(&key) {
+                    if registry_contents.entries.contains_key(&key) {
                         Some(interner.borrow_mut().intern(registry, &key))
                     } else {
                         report.fail(
@@ -263,7 +285,7 @@ pub(super) fn resolve_all_tags(
 #[cfg(test)]
 mod tests {
     use core::cell::RefCell;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     use super::{
         parse_tag_members, read_registries_and_tags, registry_file, resolve_all_tags,
@@ -282,7 +304,7 @@ mod tests {
     /// The only registry, `minecraft:item`, with `raw_tags` and nothing registered.
     fn unregistered(raw_tags: BTreeMap<String, Vec<String>>) -> Vec<RegistryContents> {
         vec![RegistryContents {
-            keys: BTreeSet::new(),
+            entries: BTreeMap::new(),
             raw_tags,
         }]
     }
@@ -377,8 +399,8 @@ mod tests {
 
         let gas = contents.first().expect("one registry");
         assert_eq!(
-            gas.keys,
-            BTreeSet::from(["mekanism:water_vapor".to_owned()])
+            gas.entries.keys().collect::<Vec<_>>(),
+            ["mekanism:water_vapor"]
         );
         assert_eq!(
             gas.raw_tags,
@@ -411,14 +433,14 @@ mod tests {
         let registries = vec!["minecraft:fluid".to_owned(), "minecraft:item".to_owned()];
         let contents = vec![
             RegistryContents {
-                keys: BTreeSet::from(["gtceu:silicon".to_owned()]),
+                entries: BTreeMap::from([("gtceu:silicon".to_owned(), None)]),
                 raw_tags: BTreeMap::from([(
                     "forge:silicon".to_owned(),
                     vec!["gtceu:silicon".to_owned()],
                 )]),
             },
             RegistryContents {
-                keys: BTreeSet::from(["gtceu:silicon".to_owned()]),
+                entries: BTreeMap::from([("gtceu:silicon".to_owned(), None)]),
                 raw_tags: BTreeMap::new(),
             },
         ];

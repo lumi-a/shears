@@ -671,22 +671,25 @@ mod tests {
     fn extruder_graph() -> Graph {
         // Items sorted by id: gtceu:iron_rod=0, gtceu:rod_extruder_mold=1, iron_ingot=2.
         Graph::new(
-            2,
+            3,
             vec!["minecraft:item".to_owned()],
             vec![
                 Item::new(
                     "gtceu:iron_rod".to_owned(),
                     RegistryIndex::new(0),
+                    None,
                     BTreeSet::new(),
                 ),
                 Item::new(
                     "gtceu:rod_extruder_mold".to_owned(),
                     RegistryIndex::new(0),
+                    None,
                     BTreeSet::new(),
                 ),
                 Item::new(
                     "iron_ingot".to_owned(),
                     RegistryIndex::new(0),
+                    None,
                     BTreeSet::from([TagIndex::new(0)]),
                 ),
             ],
@@ -711,6 +714,7 @@ mod tests {
                 RegistryIndex::new(0),
             )],
             vec!["gtceu:extruder".to_owned()],
+            Vec::new(),
         )
     }
 
@@ -765,20 +769,23 @@ mod tests {
     /// Mekanism's hydrogen, which is both a fluid and a gas.
     fn hydrogen_graph() -> Graph {
         Graph::new(
-            2,
+            3,
             vec!["mekanism:gas".to_owned(), "minecraft:fluid".to_owned()],
             vec![
                 Item::new(
                     "mekanism:hydrogen".to_owned(),
                     RegistryIndex::new(0),
+                    None,
                     BTreeSet::new(),
                 ),
                 Item::new(
                     "mekanism:hydrogen".to_owned(),
                     RegistryIndex::new(1),
+                    None,
                     BTreeSet::new(),
                 ),
             ],
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),

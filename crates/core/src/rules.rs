@@ -1120,16 +1120,22 @@ mod tests {
     /// `mekanism:hydrogen` as both a gas and a fluid, `mekanism:oxygen` only as a gas.
     fn hydrogen_graph() -> Graph {
         let entry = |id: &str, registry| {
-            Item::new(id.to_owned(), RegistryIndex::new(registry), BTreeSet::new())
+            Item::new(
+                id.to_owned(),
+                RegistryIndex::new(registry),
+                None,
+                BTreeSet::new(),
+            )
         };
         Graph::new(
-            2,
+            3,
             vec!["mekanism:gas".to_owned(), "minecraft:fluid".to_owned()],
             vec![
                 entry("mekanism:hydrogen", 0),
                 entry("mekanism:hydrogen", 1),
                 entry("mekanism:oxygen", 0),
             ],
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
