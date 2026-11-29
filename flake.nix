@@ -35,6 +35,7 @@
           toolchain
           pkgs.rust-analyzer
           pkgs.samply
+          pkgs.cargo-llvm-cov
           pkgs.libcap
           pkgs.nodejs
           pkgs.pnpm
