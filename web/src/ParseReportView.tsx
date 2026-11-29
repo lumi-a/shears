@@ -137,6 +137,13 @@ function groupByMessage(diagnostics: Diagnostic[]): DiagnosticGroup[] {
     );
 }
 
+// Every Java class with how many registered entries have it. Most first.
+function classesByCount(counts: ParseReport["class_counts"]) {
+  return Object.entries(counts)
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 export function ParseReportView(props: {
   report: ParseReport;
   // Opens an item in the Explorer.
@@ -147,6 +154,7 @@ export function ParseReportView(props: {
   showFile: (path: string) => void;
 }) {
   const groups = createMemo(() => groupByMessage(props.report.diagnostics));
+  const classes = createMemo(() => classesByCount(props.report.class_counts));
 
   return (
     <section class="parse-report">
@@ -177,6 +185,24 @@ export function ParseReportView(props: {
           </LazyDetails>
         )}
       </For>
+      <h3>Java classes ({classes().length})</h3>
+      <LazyDetails summary="By how many registered entries have each">
+        <CappedList items={classes()}>
+          {(javaClass) => (
+            <span class="java-class-row">
+              <span class="count">{javaClass.count}</span>
+              <button
+                type="button"
+                class="link"
+                title="Search for entries of this class"
+                onClick={() => props.search(`{ class = "${javaClass.name}" }`)}
+              >
+                <span class="java-class">{javaClass.name}</span>
+              </button>
+            </span>
+          )}
+        </CappedList>
+      </LazyDetails>
     </section>
   );
 }

@@ -129,6 +129,8 @@ pub struct ParseReport {
     pub diagnostics: Vec<Diagnostic>,
     /// Number of recipe files seen, by their declared `type`.
     pub recipe_type_counts: BTreeMap<String, u32>,
+    /// Number of registered entries of every registry, by their Java class.
+    pub class_counts: BTreeMap<String, u32>,
     /// Every registered entry that no recipe or tag ever references, sorted by registry and
     /// then id.
     pub registered_but_unreferenced: Vec<Entry>,
@@ -510,6 +512,7 @@ pub fn recipe_path(id: &str) -> Option<String> {
 ///   [`ParseReport::registered_but_unreferenced`]. These are entries that no recipe ever
 ///   mentions, either directly or via a tag that some recipe actually uses. If a tag is used
 ///   in some recipe, then all members of that tag count as referenced.
+/// - Counts every registered entry's class into [`ParseReport::class_counts`].
 fn build_items(
     sorted_keys: &[(String, RegistryIndex)],
     contents: &[RegistryContents],
@@ -549,12 +552,13 @@ fn build_items(
         }
     }
 
-    let classes: Vec<String> = contents
+    for class in contents
         .iter()
-        .flat_map(|registry| registry.entries.values().flatten().cloned())
-        .collect::<BTreeSet<String>>()
-        .into_iter()
-        .collect();
+        .flat_map(|registry| registry.entries.values().flatten())
+    {
+        *report.class_counts.entry(class.clone()).or_default() += 1;
+    }
+    let classes: Vec<String> = report.class_counts.keys().cloned().collect();
     let class_index: BTreeMap<&str, ClassIndex> = classes
         .iter()
         .enumerate()
@@ -1300,6 +1304,17 @@ mod tests {
                 "net.minecraft.world.item.Item",
                 "net.minecraft.world.level.material.WaterFluid$Source"
             ]
+        );
+        assert_eq!(
+            report.class_counts,
+            BTreeMap::from([
+                ("net.minecraft.world.item.BlockItem".to_owned(), 2),
+                ("net.minecraft.world.item.Item".to_owned(), 1),
+                (
+                    "net.minecraft.world.level.material.WaterFluid$Source".to_owned(),
+                    1
+                ),
+            ])
         );
         assert_eq!(
             classes,

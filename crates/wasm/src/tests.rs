@@ -21,7 +21,7 @@ fn export() -> Vec<RawFile> {
     [
         (
             "registries/item.json",
-            r#"{"minecraft:dirt": "c", "minecraft:oak_log": "c", "minecraft:oak_planks": "c", "minecraft:stick": "c"}"#,
+            r#"{"minecraft:dirt": "net.minecraft.world.item.BlockItem", "minecraft:oak_log": "net.minecraft.world.item.BlockItem", "minecraft:oak_planks": "net.minecraft.world.item.BlockItem", "minecraft:stick": "net.minecraft.world.item.Item"}"#,
         ),
         ("registries/fluid.json", "{}"),
         ("tags/minecraft/item/minecraft/logs.json", r#"["minecraft:oak_log"]"#),
@@ -98,6 +98,10 @@ fn a_session_counts_and_shows_what_it_ingested() {
         parsed(session.report_json()),
         json!({
             "diagnostics": [],
+            "class_counts": {
+                "net.minecraft.world.item.BlockItem": 3,
+                "net.minecraft.world.item.Item": 1
+            },
             "recipe_type_counts": {
                 "minecraft:crafting_shaped": 1,
                 "minecraft:crafting_shapeless": 1

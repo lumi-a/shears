@@ -15,6 +15,10 @@ diagnostics: Array<Diagnostic>,
  */
 recipe_type_counts: { [key in string]: number }, 
 /**
+ * Number of registered entries of every registry, by their Java class.
+ */
+class_counts: { [key in string]: number }, 
+/**
  * Every registered entry that no recipe or tag ever references, sorted by registry and
  * then id.
  */
