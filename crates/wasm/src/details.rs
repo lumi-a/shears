@@ -45,7 +45,7 @@ struct ItemDetail {
     required: Option<String>,
     /// Whether it's transitively required.
     ///
-    /// `None` before the first analysis, or if it's not transitively required.
+    /// `None` before the first analysis.
     live: Option<bool>,
     /// Why it's transitively required, from this item to a required one.
     ///

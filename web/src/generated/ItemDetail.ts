@@ -27,7 +27,7 @@ required: string | null,
 /**
  * Whether it's transitively required.
  *
- * `None` before the first analysis, or if it's not transitively required.
+ * `None` before the first analysis.
  */
 live: boolean | null, 
 /**
