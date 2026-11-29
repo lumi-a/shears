@@ -10,7 +10,7 @@ use shears_core::ingest;
 use shears_core::model::{Graph, ItemIndex};
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::{Analyzed, Link, Links, Node, Error, Session};
+use crate::{Analyzed, Error, Link, Links, Node, Session};
 
 /// One step of why an item is transitively required.
 #[derive(Debug, Serialize)]
@@ -213,12 +213,7 @@ impl Session {
     /// # Errors
     ///
     /// If there's no such item.
-    pub fn item_json(
-        &self,
-        registry: &str,
-        id: &str,
-        limit: usize,
-    ) -> Result<String, Error> {
+    pub fn item_json(&self, registry: &str, id: &str, limit: usize) -> Result<String, Error> {
         let item = self
             .lookups
             .items()

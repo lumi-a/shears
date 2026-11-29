@@ -1,7 +1,7 @@
 //! Tests of [`Session`] on a small export, outside WASM.
 
-use serde_json::{Value, json};
-use shears_core::ingest::{DEFAULT_SHAPES_TOML, RawFile};
+use serde_json::{json, Value};
+use shears_core::ingest::{RawFile, DEFAULT_SHAPES_TOML};
 
 use crate::{Error, Session};
 

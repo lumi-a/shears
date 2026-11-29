@@ -446,7 +446,7 @@ const fn is_catalyst(chance: f32) -> bool {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Context, Selector, SelectorError, matches_item, matches_recipe, parse};
+    use super::{matches_item, matches_recipe, parse, Context, Selector, SelectorError};
     use crate::graph_dsl::{item, parse as parse_graph, recipe};
     use crate::model::{
         Graph, Item, ItemIndex, Output, Recipe, RecipeTypeIndex, RegistryIndex, Slot, Tag,

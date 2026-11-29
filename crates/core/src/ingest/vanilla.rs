@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::ingredient::parse_ingredient;
-use super::{RecipeDraft, Resolver, consumed_slot, resolve_output_id};
+use super::{consumed_slot, resolve_output_id, RecipeDraft, Resolver};
 use crate::model::Output;
 
 /// Reads a JSON number as `u32`.

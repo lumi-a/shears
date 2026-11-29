@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use self::interner::{ItemInterner, remap_index, remap_item_indices, resolve_referenced};
+use self::interner::{remap_index, remap_item_indices, resolve_referenced, ItemInterner};
 use self::recipes::parse_recipes;
 use self::shapes::ShapesError;
 use self::tags::{read_registries_and_tags, resolve_all_tags};
@@ -601,12 +601,10 @@ fn resolve_leaves(
 /// The tag this ingredient was expanded from.
 fn slot_tag(leaves: &[Leaf], resolver: &Resolver<'_>) -> Option<TagIndex> {
     match leaves {
-        [
-            Leaf {
-                registry,
-                kind: LeafKind::Tag(id),
-            },
-        ] => resolver.tag_position(*registry, id),
+        [Leaf {
+            registry,
+            kind: LeafKind::Tag(id),
+        }] => resolver.tag_position(*registry, id),
         _ => None,
     }
 }
@@ -762,9 +760,9 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        About, DEFAULT_SHAPES_TOML, Entry, ParseReport, PlainResolverParts, RawFile,
-        RegistryContents, build_items, diagnostics_of, ingest, raw_file, recipe_id_from_path,
-        recipe_path, resolve_output_id, with_namespace,
+        build_items, diagnostics_of, ingest, raw_file, recipe_id_from_path, recipe_path,
+        resolve_output_id, with_namespace, About, Entry, ParseReport, PlainResolverParts,
+        RawFile, RegistryContents, DEFAULT_SHAPES_TOML,
     };
     use crate::model::{ItemIndex, RegistryIndex};
 

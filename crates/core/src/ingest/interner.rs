@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{RecipeDraft, registry_indices, with_namespace};
+use super::{registry_indices, with_namespace, RecipeDraft};
 use crate::model::{ItemIndex, Output, RegistryIndex, Slot, TagIndex};
 
 /// A plain registered id and a synthetic one (folded from a base id and an NBT string or
@@ -19,8 +19,8 @@ use crate::model::{ItemIndex, Output, RegistryIndex, Slot, TagIndex};
 /// result, and hands back a table remapping every provisional index to its final one.
 #[derive(Debug)]
 pub(super) struct ItemInterner {
-    /// `by_key[i]` refers to the `i`'th registry in the graph, each item id therein idd mapped
-    /// to its provisional index.
+    /// `by_key[i]` refers to the `i`'th registry in the graph, each item id therein idd
+    /// mapped to its provisional index.
     by_key: Vec<BTreeMap<String, ItemIndex>>,
     /// How many ids are interned across all registries.
     len: u32,

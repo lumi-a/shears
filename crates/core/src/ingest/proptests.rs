@@ -7,7 +7,7 @@
 use proptest::prelude::*;
 use serde_json::Value;
 
-use super::{DEFAULT_SHAPES_TOML, ParseReport, RawFile, ingest, raw_file};
+use super::{ingest, raw_file, ParseReport, RawFile, DEFAULT_SHAPES_TOML};
 use crate::model::Graph;
 
 /// Each file's template + path.

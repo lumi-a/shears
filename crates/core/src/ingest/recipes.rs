@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::{
-    About, ParseReport, RawFile, RecipeDraft, Resolver, recipe_id_from_path, shapes, vanilla,
+    recipe_id_from_path, shapes, vanilla, About, ParseReport, RawFile, RecipeDraft, Resolver,
 };
 
 /// A per-recipe-type parsing function.

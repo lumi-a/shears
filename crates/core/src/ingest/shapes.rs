@@ -22,8 +22,8 @@ use toml::de::Error as TomlError;
 
 use super::path::Path;
 use super::{
-    Leaf, LeafKind, RecipeDraft, Resolver, resolve_leaves, resolve_output_id, slot_tag,
-    with_namespace,
+    resolve_leaves, resolve_output_id, slot_tag, with_namespace, Leaf, LeafKind, RecipeDraft,
+    Resolver,
 };
 use crate::model::{Output, Slot};
 
@@ -493,9 +493,7 @@ fn extract_leaf(
                 }
             }
             MemberSource::Item { base, id_suffix } => {
-                let suffix = id_suffix
-                    .as_ref()
-                    .and_then(|spec| suffix_on(spec, node));
+                let suffix = id_suffix.as_ref().and_then(|spec| suffix_on(spec, node));
                 let base_id = match base {
                     BaseRef::Path(path) => match path.resolve(node).and_then(Value::as_str) {
                         Some(id) => id,

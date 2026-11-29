@@ -21,7 +21,7 @@
 
 use core::time::Duration;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, Criterion};
 use shears_core::analysis::edges::{EdgeStates, NodeAttrs};
 use shears_core::analysis::transitively_required::transitively_required;
 use shears_core::ingest;

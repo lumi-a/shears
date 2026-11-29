@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Leaf, LeafKind, with_namespace};
+use super::{with_namespace, Leaf, LeafKind};
 use crate::model::RegistryIndex;
 
 /// Parses a single alternative bare item or tag, of the registry at `registry`.
@@ -49,7 +49,7 @@ pub(super) fn parse_ingredient(value: &Value, registry: RegistryIndex) -> Option
 mod tests {
     use serde_json::json;
 
-    use super::{Leaf, LeafKind, parse_ingredient};
+    use super::{parse_ingredient, Leaf, LeafKind};
     use crate::model::RegistryIndex;
 
     /// Some registry's index.

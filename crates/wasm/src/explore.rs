@@ -7,7 +7,7 @@ use shears_core::model::{Graph, ItemIndex, RecipeIndex};
 use shears_core::rules::selector::{self, Context, Selector};
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::{Kind, Link, Links, Node, Error, Session};
+use crate::{Error, Kind, Link, Links, Node, Session};
 
 /// What a search found.
 #[derive(Debug, Serialize)]
@@ -430,7 +430,7 @@ mod tests {
 
     use shears_core::rules::selector::Selector;
 
-    use super::{Query, TextQuery, parse_query, parse_selectors};
+    use super::{parse_query, parse_selectors, Query, TextQuery};
 
     #[test]
     fn an_empty_query_matches_everything() {

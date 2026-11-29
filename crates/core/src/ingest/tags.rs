@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::{
-    About, ItemInterner, ParseReport, RawFile, RegistryContents, registry_indices,
-    with_namespace,
+    registry_indices, with_namespace, About, ItemInterner, ParseReport, RawFile,
+    RegistryContents,
 };
 use crate::model::{ItemIndex, Tag};
 
@@ -270,7 +270,7 @@ mod tests {
         tag_folder, tag_id_from_path,
     };
     use crate::ingest::{
-        About, ItemInterner, ParseReport, RegistryContents, diagnostics_of, raw_file,
+        diagnostics_of, raw_file, About, ItemInterner, ParseReport, RegistryContents,
     };
     use crate::model::{RegistryIndex, Tag};
 

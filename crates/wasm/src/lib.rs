@@ -22,15 +22,15 @@ use serde::Serialize;
 use shears_core::analysis::adjacency::Lookups;
 use shears_core::analysis::edges::{EdgeStates, NodeAttrs};
 use shears_core::analysis::transitively_required::{
-    TransitivelyRequired, transitively_required,
+    transitively_required, TransitivelyRequired,
 };
 use shears_core::archive;
-use shears_core::ingest::{self, ParseReport, RawFile, find_root_directory};
+use shears_core::ingest::{self, find_root_directory, ParseReport, RawFile};
 use shears_core::model::{Graph, ItemIndex, RecipeIndex};
-use shears_core::rules::RuleSet;
 use shears_core::rules::selector::{self, Context, Selector};
-use wasm_bindgen::JsValue;
+use shears_core::rules::RuleSet;
 use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen::JsValue;
 
 /// What went wrong in one of [`Session`]'s methods.
 ///
