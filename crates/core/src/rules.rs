@@ -160,6 +160,9 @@ fn doc_comment_fenced_blocks(source: &str, language: &str) -> Vec<String> {
     blocks
 }
 
+use core::iter;
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
@@ -518,6 +521,61 @@ impl RuleSet {
         &self.warnings
     }
 
+    /// Warnings about this set on `graph`, on top of [`Self::warnings`].
+    ///
+    /// One per exact `id` a rule matches in every registry (because no `registry` narrows it
+    /// down) that names an entry of more than one of them in `graph`.
+    #[inline]
+    #[must_use]
+    pub fn warnings_on(&self, graph: &Graph) -> Vec<String> {
+        let item_selectors = self.item_rules.iter().enumerate().map(|(position, rule)| {
+            (format!("item[{position}]"), &rule.selector, Context::Item)
+        });
+        let recipe_selectors =
+            self.recipe_rules
+                .iter()
+                .enumerate()
+                .flat_map(|(position, rule)| {
+                    let filter = (
+                        format!("recipe[{position}]"),
+                        &rule.selector,
+                        Context::Recipe,
+                    );
+                    let output_filter = rule.output_filter.as_ref().map(|output_filter| {
+                        (
+                            format!("recipe[{position}].apply_to_output"),
+                            output_filter,
+                            Context::Item,
+                        )
+                    });
+                    iter::once(filter).chain(output_filter)
+                });
+
+        let mut warnings = Vec::new();
+        for (location, selector, context) in item_selectors.chain(recipe_selectors) {
+            let ids: BTreeSet<&str> = selector::ids_in_any_registry(selector, context)
+                .into_iter()
+                .collect();
+            for id in ids {
+                let registries: Vec<&str> = graph
+                    .items()
+                    .iter()
+                    .filter(|item| item.id() == id)
+                    .map(|item| graph.registry(item.registry()))
+                    .collect();
+                if registries.len() > 1 {
+                    warnings.push(format!(
+                        "{location}: \"{id}\" is in {} registries ({}), and this matches it in \
+                         each; add a `registry` to pick one, or `registry = \"//\"` for all",
+                        registries.len(),
+                        registries.join(", ")
+                    ));
+                }
+            }
+        }
+        warnings
+    }
+
     /// The reason behind the `index`-th rule of kind `kind`, if that rule exists in this
     /// set. For `explain`'s sake, to turn a [`Cause::Rule`] back into report text.
     #[inline]
@@ -650,10 +708,13 @@ pub enum RuleError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::selector::{Context, SelectorError};
     use super::{RuleError, RuleSet};
     use crate::analysis::edges::{Cause, EdgeState, EdgeStates, NodeAttrs, RuleKind};
     use crate::graph_dsl::{item, parse, recipe};
+    use crate::model::{Graph, Item, RegistryIndex};
 
     /// Get the toml source of all the docstring examples of this crate.
     fn module_doc_toml_examples() -> Vec<String> {
@@ -1053,6 +1114,88 @@ mod tests {
                 .to_string()
                 .contains("unknown field `item-rule`, expected `item` or `recipe`"),
             "{error}"
+        );
+    }
+
+    /// `mekanism:hydrogen` as both a gas and a fluid, `mekanism:oxygen` only as a gas.
+    fn hydrogen_graph() -> Graph {
+        let entry = |id: &str, registry| {
+            Item::new(id.to_owned(), RegistryIndex::new(registry), BTreeSet::new())
+        };
+        Graph::new(
+            2,
+            vec!["mekanism:gas".to_owned(), "minecraft:fluid".to_owned()],
+            vec![
+                entry("mekanism:hydrogen", 0),
+                entry("mekanism:hydrogen", 1),
+                entry("mekanism:oxygen", 0),
+            ],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn an_id_in_more_than_one_registry_is_a_warning_unless_a_registry_narrows_it() {
+        let rules = RuleSet::parse(
+            r#"
+            [[item]]
+            reason = "an id alone"
+            filter = { id = "mekanism:hydrogen" }
+            action.required = true
+
+            [[item]]
+            reason = "a string alone, twice"
+            filter = ["mekanism:hydrogen", { not = "mekanism:hydrogen" }]
+            action.required = true
+
+            [[item]]
+            reason = "all registries on purpose"
+            filter = { registry = "//", id = "mekanism:hydrogen" }
+            action.required = true
+
+            [[item]]
+            reason = "a registry around it"
+            filter = { registry = "mekanism:gas", not = { id = "mekanism:hydrogen" } }
+            action.required = true
+
+            [[item]]
+            reason = "a registry in another alternative"
+            filter = [{ registry = "mekanism:gas" }, { id = "mekanism:hydrogen" }]
+            action.required = true
+
+            [[item]]
+            reason = "a regex, or an id in one registry"
+            filter = [{ id = "/hydrogen/" }, { id = "mekanism:oxygen" }]
+            action.required = true
+
+            [[recipe]]
+            reason = "a recipe id, then an output"
+            filter = [{ id = "mekanism:hydrogen" }, { has_output = { id = "mekanism:hydrogen" } }]
+            apply_to_output = { id = "mekanism:hydrogen" }
+            action.propagate = "inert"
+            "#,
+        )
+        .expect("valid rules");
+
+        let warning = |location: &str| {
+            format!(
+                "{location}: \"mekanism:hydrogen\" is in 2 registries (mekanism:gas, \
+                 minecraft:fluid), and this matches it in each; add a `registry` to pick one, \
+                 or `registry = \"//\"` for all"
+            )
+        };
+        assert_eq!(
+            rules.warnings_on(&hydrogen_graph()),
+            [
+                "item[0]",
+                "item[1]",
+                "item[4]",
+                "recipe[0]",
+                "recipe[0].apply_to_output"
+            ]
+            .map(warning)
         );
     }
 

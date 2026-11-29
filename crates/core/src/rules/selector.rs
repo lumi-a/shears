@@ -437,6 +437,58 @@ fn matches_slot_member(
     }
 }
 
+/// Every exact `id` in `selector` that matches items, and that no `registry` key in the same
+/// table or a table around it narrows down.
+///
+/// Such an `id` matches that id in every registry, which is worth a warning when there's more
+/// than one. `context` is what `selector` was parsed for.
+#[inline]
+#[must_use]
+pub fn ids_in_any_registry(selector: &Selector, context: Context) -> Vec<&str> {
+    let mut ids = Vec::new();
+    collect_ids_in_any_registry(selector, context, false, &mut ids);
+    ids
+}
+
+/// Adds [`ids_in_any_registry`]'s ids under `selector` to `ids`. `narrowed` says whether a
+/// table around `selector` has a `registry` key.
+fn collect_ids_in_any_registry<'selector>(
+    selector: &'selector Selector,
+    context: Context,
+    narrowed: bool,
+    ids: &mut Vec<&'selector str>,
+) {
+    match selector {
+        Selector::All(clauses) => {
+            let clauses_narrowed = narrowed
+                || clauses
+                    .iter()
+                    .any(|clause| matches!(clause, Selector::Registry(_)));
+            for clause in clauses {
+                collect_ids_in_any_registry(clause, context, clauses_narrowed, ids);
+            }
+        }
+        Selector::Any(children) => {
+            for child in children {
+                collect_ids_in_any_registry(child, context, narrowed, ids);
+            }
+        }
+        Selector::Not(inner) => collect_ids_in_any_registry(inner, context, narrowed, ids),
+        Selector::Input(inner) | Selector::Output(inner) => {
+            collect_ids_in_any_registry(inner, Context::Slot, false, ids);
+        }
+        Selector::Id(Pattern::Exact(id)) if context != Context::Recipe && !narrowed => {
+            ids.push(id);
+        }
+        Selector::Id(_)
+        | Selector::Mod(_)
+        | Selector::Type(_)
+        | Selector::Registry(_)
+        | Selector::Tag(_)
+        | Selector::IsCatalyst(_) => {}
+    }
+}
+
 /// Whether a slot's chance marks it as a catalyst (chance exactly 0).
 const fn is_catalyst(chance: f32) -> bool {
     chance == 0.0

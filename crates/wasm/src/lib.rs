@@ -498,7 +498,12 @@ impl Session {
             required_count: attrs.required_items().count(),
             transitively_required_item_count: live.transitively_required_item_count(),
             transitively_required_recipe_count: live.transitively_required_recipe_count(),
-            warnings: rules.warnings().to_vec(),
+            warnings: rules
+                .warnings()
+                .iter()
+                .cloned()
+                .chain(rules.warnings_on(&self.graph))
+                .collect(),
             diff,
         };
         self.before_reingest = None;

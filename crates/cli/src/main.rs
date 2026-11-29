@@ -131,6 +131,8 @@ fn analyze(graph_path: &Path, rules_paths: &[PathBuf]) -> Result<Summary, Analyz
             rules
                 .warnings()
                 .iter()
+                .cloned()
+                .chain(rules.warnings_on(&graph))
                 .map(|warning| format!("{}: {warning}", rules_path.display())),
         );
     }
