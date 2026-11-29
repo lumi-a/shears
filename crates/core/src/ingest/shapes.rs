@@ -653,6 +653,11 @@ fn extract_output_slots(
 }
 
 /// Applies `shape` to one recipe, producing its draft.
+///
+/// # Errors
+///
+/// If a slot is malformed, or the recipe has neither inputs nor
+/// outputs where `shape` looks for them.
 pub(super) fn apply(
     id: String,
     value: &Value,
@@ -666,6 +671,9 @@ pub(super) fn apply(
     let mut outputs = Vec::new();
     for spec in &shape.outputs {
         outputs.extend(extract_output_slots(spec, value, resolver)?);
+    }
+    if inputs.is_empty() && outputs.is_empty() {
+        return Err("no inputs and no outputs where the shape looks for them".to_owned());
     }
 
     let ticks = shape
@@ -1001,6 +1009,30 @@ mod tests {
         .expect_err("an unknown input");
 
         assert_eq!(error, "unrecognized member shape");
+    }
+
+    /// A recipe the shape finds nothing in is more likely one it doesn't cover than one that
+    /// really does nothing, so it's an error rather than an empty recipe.
+    #[test]
+    fn a_recipe_with_no_inputs_and_no_outputs_is_an_error() {
+        let shapes = Shapes::builtin();
+        let shape = shapes
+            .shape_for("gtceu:autoclave")
+            .expect("gtceu:autoclave is recipe_to_shape'ed to a shape");
+        let parts = PlainResolverParts::default();
+
+        let error = super::apply(
+            "test".to_owned(),
+            &json!({"type": "gtceu:autoclave", "duration": 20}),
+            shape,
+            &parts.resolver(),
+        )
+        .expect_err("nothing to read");
+
+        assert_eq!(
+            error,
+            "no inputs and no outputs where the shape looks for them"
+        );
     }
 
     #[test]
