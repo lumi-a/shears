@@ -929,4 +929,58 @@ mod tests {
         let output = draft.outputs.first().expect("one output");
         assert!((output.chance() - 1.0).abs() < f32::EPSILON);
     }
+
+    #[test]
+    fn a_member_with_conflicting_or_missing_sources_is_an_error() {
+        let cases = [
+            (
+                r#"{ tag = "tag", item = "item", registry = "minecraft:item" }"#,
+                "`tag` can't be combined with `item`, `literal_item` or `id_suffix`",
+            ),
+            (
+                r#"{ registry = "minecraft:item" }"#,
+                "needs exactly one of `item`, `tag`, `literal_item`",
+            ),
+            (
+                r#"{ item = "item", literal_item = "a:b", registry = "minecraft:item" }"#,
+                "`item` and `literal_item` are mutually exclusive",
+            ),
+            (
+                r#"{ item = "item", id_suffix = {}, registry = "minecraft:item" }"#,
+                "`id_suffix` needs one of `raw`, `configuration`",
+            ),
+            (
+                r#"{ item = "item", id_suffix = { raw = "a", configuration = "b" }, registry = "minecraft:item" }"#,
+                "`id_suffix.raw` and `id_suffix.configuration` are mutually exclusive",
+            ),
+        ];
+
+        for (member, reason) in cases {
+            let source =
+                format!("[[shape.flat.output]]\npath = \"output\"\nmember = [{member}]");
+
+            let error = Shapes::parse(&source).expect_err("an invalid member");
+
+            assert_eq!(
+                error.to_string(),
+                format!("flat's output[0]'s member[0]: {reason}"),
+                "for {member}"
+            );
+        }
+    }
+
+    #[test]
+    fn mapping_a_recipe_type_to_a_missing_shape_is_an_error() {
+        let source = r#"
+            [recipe_to_shape]
+            types = { "made_up:machine" = "nowhere" }
+        "#;
+
+        let error = Shapes::parse(source).expect_err("no shape `nowhere`");
+
+        assert!(
+            matches!(&error, ShapesError::UnknownShape(name) if name == "nowhere"),
+            "got {error}"
+        );
+    }
 }

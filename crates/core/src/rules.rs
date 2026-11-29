@@ -974,6 +974,69 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_rule_says_where_and_what() {
+        let cases = [
+            (
+                r#"
+                [[item-rule]]
+                reason = ""
+                filter = { colour = "red" }
+                action.required = true
+                "#,
+                "item-rule[0]: unknown selector key `colour`",
+            ),
+            (
+                r#"
+                [[item-rule]]
+                reason = ""
+                filter = 5
+                action.required = true
+                "#,
+                "item-rule[0]: `<selector>` should be a table, an array, or a string",
+            ),
+            (
+                r#"
+                [[recipe-rule]]
+                reason = ""
+                filter = { id = "minecraft:stick" }
+                action.propagate = false
+                "#,
+                "recipe-rule[0]: `propagate` should be true, \"inert\", or \"drop\"",
+            ),
+            (
+                r#"
+                [[recipe-rule]]
+                reason = ""
+                filter = { id = "minecraft:stick" }
+                apply_to_output = { type = "minecraft:crafting_shaped" }
+                action.propagate = "inert"
+                "#,
+                "recipe-rule[0]: `type` doesn't apply to an item",
+            ),
+            (
+                r#"
+                [[recipe-rule]]
+                reason = ""
+                filter = { id = "/(/" }
+                action.propagate = "inert"
+                "#,
+                "recipe-rule[0]: invalid regex /(/: Parsing error at position 1: Opening parenthesis without closing parenthesis",
+            ),
+        ];
+
+        let errors: Vec<String> = cases
+            .iter()
+            .map(|(source, _)| {
+                RuleSet::parse(source)
+                    .expect_err("a malformed rule")
+                    .to_string()
+            })
+            .collect();
+
+        assert_eq!(errors, cases.map(|(_, error)| error),);
+    }
+
+    #[test]
     fn both_rule_arrays_are_optional() {
         let (graph, _required) = parse("oak_planks: oak_log -> 4 oak_planks");
         let rules = RuleSet::parse("").expect("a rules file with neither array is valid");

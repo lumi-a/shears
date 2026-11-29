@@ -348,6 +348,61 @@ mod tests {
     }
 
     #[test]
+    fn crafting_shaped_rejects_an_empty_key_symbol() {
+        let parts = PlainResolverParts::default();
+
+        let error = crafting_shaped(
+            "minecraft:stick".to_owned(),
+            &json!({
+                "key": {"": {"item": "minecraft:oak_planks"}},
+                "pattern": ["#", "#"],
+                "result": {"item": "minecraft:stick"},
+            }),
+            &parts.resolver(),
+        )
+        .expect_err("an empty key symbol");
+
+        assert_eq!(error, "empty key symbol");
+    }
+
+    /// The pattern doesn't use `X`, so its ingredient isn't an input, even though it's one
+    /// this adapter couldn't read.
+    #[test]
+    fn crafting_shaped_ignores_a_key_symbol_the_pattern_doesnt_use() {
+        let parts = PlainResolverParts::default();
+
+        let draft = crafting_shaped(
+            "minecraft:stick".to_owned(),
+            &json!({
+                "key": {"#": {"item": "minecraft:oak_planks"}, "X": 5},
+                "pattern": ["#", "#"],
+                "result": {"item": "minecraft:stick"},
+            }),
+            &parts.resolver(),
+        )
+        .expect("a well-formed crafting_shaped recipe");
+
+        assert_eq!(draft.inputs.len(), 1);
+    }
+
+    #[test]
+    fn cooking_rejects_a_result_that_is_neither_an_id_nor_an_object() {
+        let parts = PlainResolverParts::default();
+
+        let error = cooking(
+            "minecraft:glass".to_owned(),
+            &json!({
+                "ingredient": {"item": "minecraft:sand"},
+                "result": ["minecraft:glass"],
+            }),
+            &parts.resolver(),
+        )
+        .expect_err("an array result");
+
+        assert_eq!(error, "`result` is neither a bare item id nor an object");
+    }
+
+    #[test]
     fn crafting_shaped_defaults_missing_result_count_to_one() {
         let parts = PlainResolverParts::default();
         let resolver = parts.resolver();
