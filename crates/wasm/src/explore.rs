@@ -5,10 +5,9 @@ use serde::Serialize;
 use shears_core::analysis::transitively_required::TransitivelyRequired;
 use shears_core::model::{Graph, ItemIndex, RecipeIndex};
 use shears_core::rules::selector::{self, Context, Selector};
-use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::{Kind, Link, Links, Node, Session, js_error};
+use crate::{Kind, Link, Links, Node, Error, Session};
 
 /// What a search found.
 #[derive(Debug, Serialize)]
@@ -282,8 +281,8 @@ impl Session {
         items: bool,
         recipes: bool,
         limit: usize,
-    ) -> Result<String, JsValue> {
-        let parts = Query::split(query).map_err(|error| js_error(&error))?;
+    ) -> Result<String, Error> {
+        let parts = Query::split(query).map_err(|error| Error::new(&error))?;
         let item_filter = parse_selectors(&parts.selectors, ItemIndex::CONTEXT);
         let recipe_filter = parse_selectors(&parts.selectors, RecipeIndex::CONTEXT);
         if let (Err(item_error), Err(recipe_error)) = (&item_filter, &recipe_filter) {
@@ -292,7 +291,7 @@ impl Session {
             } else {
                 format!("as items: {item_error}. As recipes: {recipe_error}")
             };
-            return Err(js_error(&message));
+            return Err(Error::new(&message));
         }
         let graph = &self.graph;
         let liveness = self.analyzed.as_ref().map(|analyzed| &analyzed.live);
@@ -312,7 +311,7 @@ impl Session {
                 .as_deref()
                 .map(|nodes| text_hits(graph, liveness, text, nodes));
             let result = ranked(item_hits, recipe_hits, items, recipes, limit);
-            return serde_json::to_string(&result).map_err(|error| js_error(&error));
+            return serde_json::to_string(&result).map_err(|error| Error::new(&error));
         }
 
         let shown_items = item_matches
@@ -343,7 +342,7 @@ impl Session {
                 shown: merged.take(limit).collect(),
             },
         };
-        serde_json::to_string(&result).map_err(|error| js_error(&error))
+        serde_json::to_string(&result).map_err(|error| Error::new(&error))
     }
 }
 

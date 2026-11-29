@@ -8,10 +8,9 @@ use shears_core::analysis::explain::cause_text;
 use shears_core::analysis::transitively_required::Why;
 use shears_core::ingest;
 use shears_core::model::{Graph, ItemIndex};
-use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::{Analyzed, Link, Links, Node, Session, js_error};
+use crate::{Analyzed, Link, Links, Node, Error, Session};
 
 /// One step of why an item is transitively required.
 #[derive(Debug, Serialize)]
@@ -219,12 +218,12 @@ impl Session {
         registry: &str,
         id: &str,
         limit: usize,
-    ) -> Result<String, JsValue> {
+    ) -> Result<String, Error> {
         let item = self
             .lookups
             .items()
             .index_of(registry, id)
-            .ok_or_else(|| js_error(&format!("no {registry} entry {id:?}")))?;
+            .ok_or_else(|| Error::new(&format!("no {registry} entry {id:?}")))?;
         let linker = self.linker(limit);
         let data = self.graph.item(item);
         let detail = ItemDetail {
@@ -258,7 +257,7 @@ impl Session {
                 Linker::link,
             ),
         };
-        serde_json::to_string(&detail).map_err(|error| js_error(&error))
+        serde_json::to_string(&detail).map_err(|error| Error::new(&error))
     }
 
     /// Everything about the recipe `id` as JSON (mirrored by `RecipeDetail` in
@@ -267,12 +266,12 @@ impl Session {
     /// # Errors
     ///
     /// If there's no recipe `id`.
-    pub fn recipe_json(&self, id: &str, limit: usize) -> Result<String, JsValue> {
+    pub fn recipe_json(&self, id: &str, limit: usize) -> Result<String, Error> {
         let recipe = self
             .lookups
             .recipes()
             .index_of(id)
-            .ok_or_else(|| js_error(&format!("no recipe {id:?}")))?;
+            .ok_or_else(|| Error::new(&format!("no recipe {id:?}")))?;
         let linker = self.linker(limit);
         let data = self.graph.recipe(recipe);
         let detail = RecipeDetail {
@@ -318,6 +317,6 @@ impl Session {
                 })
                 .collect(),
         };
-        serde_json::to_string(&detail).map_err(|error| js_error(&error))
+        serde_json::to_string(&detail).map_err(|error| Error::new(&error))
     }
 }

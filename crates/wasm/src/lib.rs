@@ -30,11 +30,25 @@ use shears_core::rules::selector::{self, Context, Selector};
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-/// An error for JS, from anything displayable.
+/// What went wrong in one of [`Session`]'s methods.
 ///
-/// Just its message for now. Should be a structured value at some point.
-fn js_error(error: &impl ToString) -> JsValue {
-    JsValue::from_str(&error.to_string())
+/// Becomes a JS value only when it's thrown in JS, so tests outside WASM can look at it. Just
+/// its message for now.
+/// TODO: Should be a structured value at some point.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Error(String);
+
+impl Error {
+    /// An error with `error`'s message.
+    fn new(error: &impl ToString) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<Error> for JsValue {
+    fn from(error: Error) -> Self {
+        Self::from_str(&error.0)
+    }
 }
 
 /// The results of applying rules.toml to the current graph.
@@ -351,12 +365,26 @@ impl Session {
     ///
     /// If `bytes` isn't a recognized or intact archive, doesn't contain an export, or
     /// `shapes_toml` doesn't parse.
-    pub fn open(bytes: &[u8], shapes_toml: &str) -> Result<Self, JsValue> {
-        let unpacked = archive::unpack(bytes).map_err(|error| js_error(&error))?;
+    pub fn open(bytes: &[u8], shapes_toml: &str) -> Result<Self, Error> {
+        let unpacked = archive::unpack(bytes).map_err(|error| Error::new(&error))?;
         let (root_directory, files) =
-            find_root_directory::strip(unpacked).map_err(|error| js_error(&error))?;
+            find_root_directory::strip(unpacked).map_err(|error| Error::new(&error))?;
+        Self::ingesting(root_directory, files, shapes_toml)
+    }
+
+    /// A session for the export `files`, from the wrapper directory `root_directory`,
+    /// ingested with `shapes_toml`.
+    ///
+    /// # Errors
+    ///
+    /// If `shapes_toml` doesn't parse.
+    fn ingesting(
+        root_directory: String,
+        files: Vec<RawFile>,
+        shapes_toml: &str,
+    ) -> Result<Self, Error> {
         let (graph, report) =
-            ingest::ingest(&files, shapes_toml).map_err(|error| js_error(&error))?;
+            ingest::ingest(&files, shapes_toml).map_err(|error| Error::new(&error))?;
         let lookups = Lookups::build(&graph);
         Ok(Self {
             root_directory,
@@ -377,9 +405,9 @@ impl Session {
     ///
     /// The latest analysis doesn't apply to the new graph, so it's kept only by id, to diff
     /// the next analysis against.
-    pub fn reingest(&mut self, shapes_toml: &str) -> Result<(), JsValue> {
+    pub fn reingest(&mut self, shapes_toml: &str) -> Result<(), Error> {
         let (graph, report) =
-            ingest::ingest(&self.files, shapes_toml).map_err(|error| js_error(&error))?;
+            ingest::ingest(&self.files, shapes_toml).map_err(|error| Error::new(&error))?;
         // Without an analysis since the last re-ingest, the snapshot from before that stays.
         if let Some(analyzed) = self.analyzed.take() {
             self.before_reingest = Some(Snapshot::of(&self.graph, &analyzed.live));
@@ -425,12 +453,12 @@ impl Session {
     /// # Errors
     ///
     /// If the export has no file at `path`.
-    pub fn file_text(&self, path: &str) -> Result<String, JsValue> {
+    pub fn file_text(&self, path: &str) -> Result<String, Error> {
         self.files
             .iter()
             .find(|file| file.path == path)
             .map(|file| String::from_utf8_lossy(&file.bytes).into_owned())
-            .ok_or_else(|| js_error(&format!("no file {path:?} in the export")))
+            .ok_or_else(|| Error::new(&format!("no file {path:?} in the export")))
     }
 
     /// The parse report as JSON (mirrored by `ParseReport` in `web/src/session.ts`).
@@ -438,8 +466,8 @@ impl Session {
     /// # Errors
     ///
     /// Never in practice: the report is plain strings and numbers.
-    pub fn report_json(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.report).map_err(|error| js_error(&error))
+    pub fn report_json(&self) -> Result<String, Error> {
+        serde_json::to_string(&self.report).map_err(|error| Error::new(&error))
     }
 
     /// Applies `rules_toml` to the current graph and works out what's transitively required.
@@ -449,8 +477,8 @@ impl Session {
     /// # Errors
     ///
     /// If `rules_toml` isn't a valid rules file.
-    pub fn analyze_json(&mut self, rules_toml: &str) -> Result<String, JsValue> {
-        let rules = RuleSet::parse(rules_toml).map_err(|error| js_error(&error))?;
+    pub fn analyze_json(&mut self, rules_toml: &str) -> Result<String, Error> {
+        let rules = RuleSet::parse(rules_toml).map_err(|error| Error::new(&error))?;
         let mut attrs = NodeAttrs::defaults(&self.graph);
         let mut edges = EdgeStates::defaults(&self.graph);
         rules.apply(&self.graph, &mut attrs, &mut edges, 0);
@@ -477,6 +505,6 @@ impl Session {
             edges,
             live,
         });
-        serde_json::to_string(&analysis).map_err(|error| js_error(&error))
+        serde_json::to_string(&analysis).map_err(|error| Error::new(&error))
     }
 }
