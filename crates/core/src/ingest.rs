@@ -21,6 +21,8 @@ pub mod find_root_directory;
 mod ingredient;
 mod interner;
 mod path;
+#[cfg(test)]
+mod proptests;
 mod recipes;
 pub mod shapes;
 mod tags;
@@ -51,6 +53,7 @@ pub const DEFAULT_SHAPES_TOML: &str = include_str!("ingest/shapes.toml");
 
 /// One file from the `/kubejs export`.
 #[derive(Debug)]
+#[cfg_attr(test, derive(Clone))]
 pub struct RawFile {
     /// Path relative to the export root, separated by `/`, e.g.
     /// `recipes/minecraft/acacia_planks.json`.
