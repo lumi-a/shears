@@ -31,14 +31,26 @@ export function ShowAll(props: { hidden: number; onClick: () => void }) {
   );
 }
 
+// A registry's name to show: vanilla's without their minecraft: namespace,
+// e.g. item and fluid, others in full. Selectors still need the full name.
+export function registryLabel(registry: string) {
+  return registry.startsWith("minecraft:")
+    ? registry.slice("minecraft:".length)
+    : registry;
+}
+
 // An item or recipe id, coloured and underlined by which of the two it is.
 // This is struck through if the latest analysis found it not needed. Hovering
 // shows its registry (or that it's a recipe) and its id.
 export function LinkText(props: { link: Link }) {
+  const kind = () =>
+    props.link.registry === null
+      ? "recipe"
+      : registryLabel(props.link.registry);
   return (
     <span
       classList={{ dead: props.link.live === false }}
-      title={`${props.link.registry ?? "recipe"} ${props.link.id}`}
+      title={`${kind()} ${props.link.id}`}
     >
       <span class={`link-text ${props.link.kind}`}>{props.link.id}</span>
     </span>
@@ -145,7 +157,7 @@ export function ItemDetailView(props: {
     <>
       <h3 class="detail-title item">
         {props.detail.id}{" "}
-        <span class="detail-kind">{props.detail.registry}</span>
+        <span class="detail-kind">{registryLabel(props.detail.registry)}</span>
       </h3>
       <Show when={props.detail.live !== null}>
         <p>
